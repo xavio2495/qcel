@@ -11,6 +11,10 @@ typedef struct {
     uint32_t job_overhead;
     uint32_t sram_bytes;
     uint32_t refetch_factor;      /* multiplier on bytes that do not fit SRAM */
+    /* Device limits; 0 means unknown (the device refuses instead). */
+    uint64_t max_tensor_bytes;    /* per operand */
+    uint64_t max_macs;            /* per job */
+    uint32_t max_dim;             /* per dimension */
 } qcel_cost_params;
 
 typedef struct {
@@ -23,6 +27,9 @@ typedef struct {
 } qcel_job;
 
 #define QCEL_CYCLES_INVALID UINT64_MAX
+
+/* MAC count of the job; QCEL_CYCLES_INVALID for an unknown op, degenerate CONV or overflow. */
+uint64_t qcel_job_macs(const qcel_job *j);
 
 /* Estimated device cycles for the job; QCEL_CYCLES_INVALID for an unknown op,
    bad params, a CONV whose kernel exceeds the input or has zero stride, or a

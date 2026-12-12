@@ -24,6 +24,9 @@ for src in "$here"/../../tests/target/*.c; do
       -o "$bin" "$src" -lsmmu -lpci
   echo "[perms=0755] $(basename "$bin")=$bin" >> "$vm/local/snippets/ifs_files.custom.tests"
 done
+# The server, cross-compiled by its own makefile into a scratch directory
+make -s -C "$here/../../server" BUILD="$vm/server"
+echo "[perms=0755] qcel-server=$vm/server/qcel-server" >> "$vm/local/snippets/ifs_files.custom.tests"
 # Binaries built elsewhere (e.g. tests from another repo) can be added: EXTRA_IFS_BINS="/abs/a /abs/b"
 for bin in ${EXTRA_IFS_BINS:-}; do
   [ -f "$bin" ] || { echo "EXTRA_IFS_BINS: $bin not found" >&2; exit 1; }

@@ -6,7 +6,7 @@
 
 int main(void)
 {
-    qcel_cost_params p = { 4, 8, 100, 1000, 2 };
+    qcel_cost_params p = { 4, 8, 100, 1000, 2, 0, 0, 0 };
     qcel_job g = { QCEL_OP_GEMM, 10, 10, 10, { 4, 5, 6 } };
     qcel_job c = { QCEL_OP_CONV, 0, 0, 0, { 6, 6, 2, 3, 3, 1 } };
     qcel_job r = { QCEL_OP_RELU, 10, 0, 10, { 0 } };
