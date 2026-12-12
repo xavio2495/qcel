@@ -78,7 +78,7 @@ struct qcel_server {
     uint32_t next_buf_id, next_ctx_id;
     struct qcel_dmabuf sg;    /* scatter-gather tables, one set per in-flight slot */
     pthread_t dispatcher, watchdog;
-    uint64_t done_seq, kills;
+    uint64_t done_seq, kills, spurious;
     uint32_t test_budget_one, test_bad_desc; /* one-shot failure forcing (test hooks) */
     pthread_cond_t kick;      /* queue or capacity changed */
 };

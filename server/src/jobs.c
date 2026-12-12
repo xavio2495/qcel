@@ -504,6 +504,7 @@ void qcel_on_irq(void *arg, int vector)
     faults_before = s->dev.faults;
     n = qcel_dev_drain(&s->dev, out, ctx);
     now = s->dev.ops->read_cycles(&s->dev);
+    if (n == 0) s->spurious++; /* an interrupt with nothing to drain */
     for (i = 0; i < n; i++) {
         if (ctx[i] == QCEL_SELFTEST_CTX) { /* the built-in self-test owns no job record */
             s->completed++;
@@ -576,6 +577,7 @@ void qcel_stats_fill(struct qcel_server *s, qcel_stats_t *out)
     out->faults = s->dev.faults;
     out->resets = s->dev.resets;
     out->kills = s->kills;
+    out->irqs_spurious = (uint32_t)s->spurious;
     pthread_mutex_unlock(&s->lock);
 }
 
@@ -621,7 +623,9 @@ static void fail_all(struct qcel_server *s)
     pthread_cond_signal(&s->kick);
 }
 
-/* A job on the device must make progress: either the cycle counter advances, or the work in flight
+/* Liveness detection, not a timing claim: the poll interval and stall count are implementation constants that
+   no test asserts. Budgets themselves are in device cycles.
+   A job on the device must make progress: either the cycle counter advances, or the work in flight
    stays within its estimate times a margin. Otherwise the device is reset and the in-flight jobs fail
    with QCEL_E_RESET; contexts, buffers and queued jobs are untouched. */
 static void *watchdog(void *arg)
