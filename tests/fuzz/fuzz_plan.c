@@ -31,6 +31,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
                 unsigned b = m.bars[k];
                 if (b < QCEL_MF_MAX_BARS && o->start == f.bar[b].base && o->end - o->start == f.bar[b].size - 1) found = 1;
             }
+            if (o->start == f.ecam_base + (((uint64_t)f.bus << 20) | ((uint64_t)f.dev << 15)) && o->end - o->start == 8 * 4096 - 1)
+                found = 1;
             if (!found || o->end < o->start) __builtin_trap();
         } else if (o->kind == QCEL_AB_INTERRUPT) {
             int found_s = 0, found_e = 0;

@@ -10,13 +10,16 @@ typedef struct {
     struct { uint64_t base, size; } bar[QCEL_MF_MAX_BARS]; /* size 0: BAR absent or not memory */
     int32_t irq[QCEL_PLAN_MAX_IRQ];                        /* system interrupt for MSI index i */
     uint8_t n_irq;
+    uint64_t ecam_base;                                    /* PCIe ECAM base of the segment (ACPI MCFG) */
+    uint8_t bus, dev, func;                                /* the function's address */
 } qcel_pci_facts;
 
 /* One ability grant. Everything not granted is denied; the launcher locks all of it. */
 enum {
     QCEL_AB_MEM_PHYS = 1,  /* physical range [start, end] */
     QCEL_AB_INTERRUPT,     /* interrupt numbers [start, end] */
-    QCEL_AB_NAMED          /* an unranged ability by name (pathspace, or a listed extra) */
+    QCEL_AB_NAMED,         /* an unranged ability by name (derived ones, or a listed extra) */
+    QCEL_AB_PRIORITY       /* scheduling priorities [start, end] */
 };
 #define QCEL_PLAN_MAX_OPS 24
 typedef struct {
@@ -36,7 +39,8 @@ enum {
     QCEL_PLAN_E_BARSHAPE = -3, /* BAR not a power of two, misaligned, below a page, or overflowing */
     QCEL_PLAN_E_IRQ = -4,      /* MSI range beyond the vectors the device was given, or a bad vector */
     QCEL_PLAN_E_ABILITY = -5,  /* extra ability not on the allow-list, or repeated */
-    QCEL_PLAN_E_FULL = -6      /* too many operations */
+    QCEL_PLAN_E_FULL = -6,     /* too many operations */
+    QCEL_PLAN_E_ECAM = -7      /* ECAM base missing or misaligned, or the address is out of range */
 };
 
 /* Builds the least-privilege grant for a driver from its manifest and the device facts.

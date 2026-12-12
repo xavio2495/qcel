@@ -17,7 +17,7 @@ static const char *edu_manifest =
     "confine = \"open-contexts\"\n"
     "[security]\n"
     "secpol_type = \"qcel_drv_t\"\n"
-    "abilities = [\"priority\"]\n";
+    "abilities = [\"rsrcdbmgr\"]\n";
 
 static qcel_pci_facts edu_facts(void)
 {
@@ -27,6 +27,7 @@ static qcel_pci_facts edu_facts(void)
     f.bar[0].size = 0x100000u;
     f.irq[0] = 258; f.irq[1] = 259; f.irq[2] = 260;
     f.n_irq = 3;
+    f.ecam_base = 0xb0000000u; f.bus = 0; f.dev = 3; f.func = 0;
     return f;
 }
 
@@ -61,11 +62,29 @@ static void table(void)
     qcel_plan p;
 
     CHECK(qcel_confine_plan(&m, &f, &p) == QCEL_PLAN_OK);
-    CHECK(p.n == 4);
+    CHECK(p.n == 8);
     CHECK(p.op[0].kind == QCEL_AB_MEM_PHYS && p.op[0].start == 0xfea00000u && p.op[0].end == 0xfeafffffu);
     CHECK(p.op[1].kind == QCEL_AB_INTERRUPT && p.op[1].start == 258 && p.op[1].end == 260);
-    CHECK(p.op[2].kind == QCEL_AB_NAMED && strcmp(p.op[2].name, "pathspace") == 0);
-    CHECK(p.op[3].kind == QCEL_AB_NAMED && strcmp(p.op[3].name, "priority") == 0);
+    CHECK(p.op[2].kind == QCEL_AB_MEM_PHYS && p.op[2].start == 0xb0018000u && p.op[2].end == 0xb001ffffu); /* slot 3 */
+    CHECK(p.op[3].kind == QCEL_AB_NAMED && strcmp(p.op[3].name, "pathspace") == 0);
+    CHECK(strcmp(p.op[4].name, "prot_exec") == 0 && strcmp(p.op[5].name, "map_fixed") == 0 &&
+          strcmp(p.op[6].name, "public_channel") == 0 && strcmp(p.op[7].name, "rsrcdbmgr") == 0);
+    {   /* an accelerator manifest bounds scheduling priority by its IST priority */
+        qcel_manifest ma = m;
+        ma.has_accel = 1; ma.ist_priority = 200;
+        CHECK(qcel_confine_plan(&ma, &f, &p) == QCEL_PLAN_OK);
+        CHECK(p.op[3].kind == QCEL_AB_PRIORITY && p.op[3].start == 0 && p.op[3].end == 200);
+        ma.ist_priority = 0;
+        CHECK(qcel_confine_plan(&ma, &f, &p) == QCEL_PLAN_E_ARG);
+    }
+    g = f; g.ecam_base = 0;                                /* ECAM unknown: refuse rather than guess */
+    CHECK(qcel_confine_plan(&m, &g, &p) == QCEL_PLAN_E_ECAM);
+    g = f; g.ecam_base = 0xb0001000u;                      /* not 1 MiB aligned */
+    CHECK(qcel_confine_plan(&m, &g, &p) == QCEL_PLAN_E_ECAM);
+    g = f; g.dev = 32;
+    CHECK(qcel_confine_plan(&m, &g, &p) == QCEL_PLAN_E_ECAM);
+    g = f; g.ecam_base = 0xfffffffffff00000ull; g.bus = 255;  /* would overflow */
+    CHECK(qcel_confine_plan(&m, &g, &p) == QCEL_PLAN_E_ECAM);
 
     g = f; g.irq[1] = 300; g.irq[2] = 301;                 /* gap: two interrupt grants */
     CHECK(qcel_confine_plan(&m, &g, &p) == QCEL_PLAN_OK && p.op[1].end == 258 && p.op[2].start == 300 && p.op[2].end == 301);
@@ -92,13 +111,13 @@ static void table(void)
     CHECK(qcel_confine_plan(&m, &g, &p) == QCEL_PLAN_E_IRQ);
 
     {
-        static const char *denied[] = { "io", "mem_phys", "interrupt", "spawn_setuid", "setuid", "pathspace", "prot_exec" };
+        static const char *denied[] = { "io", "mem_phys", "interrupt", "spawn_setuid", "setuid", "pathspace", "prot_exec", "priority", "map_fixed" };
         for (unsigned i = 0; i < sizeof denied / sizeof denied[0]; i++) {
             m2 = m;
             strcpy(m2.abilities[0], denied[i]);
             CHECK(qcel_confine_plan(&m2, &f, &p) == QCEL_PLAN_E_ABILITY);
         }
-        m2 = m; m2.n_abilities = 2; strcpy(m2.abilities[1], "priority"); /* repeated */
+        m2 = m; m2.n_abilities = 2; strcpy(m2.abilities[1], "rsrcdbmgr"); /* repeated */
         CHECK(qcel_confine_plan(&m2, &f, &p) == QCEL_PLAN_E_ABILITY);
     }
     CHECK(qcel_confine_plan(NULL, &f, &p) == QCEL_PLAN_E_ARG);
@@ -142,6 +161,9 @@ static void property(void)
         qcel_plan p;
         char out[4096];
         memset(&f, 0, sizeof f);
+        f.ecam_base = rnd() % 4 ? (rnd() & ~0xfffffull) : rnd();
+        f.bus = (uint8_t)rnd(); f.dev = (uint8_t)(rnd() % 40); f.func = (uint8_t)(rnd() % 10);
+        m.has_accel = (uint8_t)(rnd() & 1); m.ist_priority = (uint32_t)(rnd() % 300);
         for (unsigned b = 0; b < QCEL_MF_MAX_BARS; b++) {
             unsigned sh = (unsigned)(rnd() % 40);
             f.bar[b].size = rnd() % 5 ? (uint64_t)1 << sh : rnd();
@@ -164,6 +186,8 @@ static void property(void)
                     unsigned b = m.bars[k];
                     if (o->start == f.bar[b].base && o->end == f.bar[b].base + f.bar[b].size - 1) found = 1;
                 }
+                if (o->start == f.ecam_base + (((uint64_t)f.bus << 20) | ((uint64_t)f.dev << 15)) && o->end - o->start == 8 * 4096 - 1)
+                    found = 1;  /* the function's ECAM slot */
                 CHECK(found && (o->start & 4095) == 0 && ((o->end + 1) & 4095) == 0);
             } else if (o->kind == QCEL_AB_INTERRUPT) {
                 CHECK(o->start <= o->end);
@@ -173,9 +197,12 @@ static void property(void)
                         if (f.irq[k] >= 0 && (uint64_t)f.irq[k] == v) found = 1;
                     CHECK(found);
                 }
+            } else if (o->kind == QCEL_AB_PRIORITY) {
+                CHECK(m.has_accel && o->start == 0 && o->end == m.ist_priority && o->end >= 1 && o->end <= 255);
             } else {
                 CHECK(o->kind == QCEL_AB_NAMED);
-                CHECK(strcmp(o->name, "pathspace") == 0 || strcmp(o->name, "priority") == 0);
+                CHECK(strcmp(o->name, "pathspace") == 0 || strcmp(o->name, "prot_exec") == 0 || strcmp(o->name, "map_fixed") == 0 ||
+                      strcmp(o->name, "public_channel") == 0 || strcmp(o->name, "rsrcdbmgr") == 0);
             }
         }
         CHECK(qcel_secpol_render(&m, &p, out, sizeof out) > 0);

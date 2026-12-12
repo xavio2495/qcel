@@ -4,8 +4,13 @@ type qcel_drv_t;
 allow qcel_drv_t self:ability {
     mem_phys:0xfea00000-0xfeafffff
     interrupt:258-260
+    mem_phys:0xb0018000-0xb001ffff
     pathspace
-    priority
+    prot_exec
+    map_fixed
+    public_channel
+    rsrcdbmgr
+    channel_connect:slogger_t,pci_server_t
 };
 
 allow_attach qcel_drv_t {

@@ -5,7 +5,13 @@
 
 /* Abilities a driver may ask for beyond the derived set. Anything granting physical memory, port
    I/O, interrupts, identity changes or spawning is derived from the device or never granted. */
-static const char *const extras_allowed[] = { "priority", "rsrcdbmgr", "map_fixed" };
+static const char *const extras_allowed[] = { "rsrcdbmgr" };
+
+/* Needed by every driver, measured with secpolgenerate on qcel-server: loading shared objects
+   (prot_exec, map_fixed), a resource-manager channel (public_channel), registering the path. */
+static const char *const derived_named[] = { "pathspace", "prot_exec", "map_fixed", "public_channel" };
+
+#define ECAM_SLOT (8u * 4096u)   /* libpci maps the config space of all 8 functions of the slot */
 
 static int pow2(uint64_t v) { return v && !(v & (v - 1)); }
 
@@ -64,8 +70,25 @@ static int build(const qcel_manifest *m, const qcel_pci_facts *f, qcel_plan *p)
         }
     }
 
-    /* Registering /dev/qcel/N needs pathspace; secpol's allow_attach narrows it to the path. */
-    if ((rc = push(p, QCEL_AB_NAMED, 0, 0, "pathspace"))) return rc;
+    /* The PCI library reads the function's capabilities through ECAM: allow the slot's window. */
+    {
+        uint64_t off = ((uint64_t)f->bus << 20) | ((uint64_t)f->dev << 15), base;
+        if (!f->ecam_base || f->ecam_base % (1u << 20) || f->dev > 31 || f->func > 7 ||
+            f->ecam_base > UINT64_MAX - off - (ECAM_SLOT - 1))
+            return QCEL_PLAN_E_ECAM;
+        base = f->ecam_base + off;
+        if ((rc = push(p, QCEL_AB_MEM_PHYS, base, base + (ECAM_SLOT - 1), NULL))) return rc;
+    }
+
+    /* The interrupt threads run at the manifest's IST priority; nothing above it. */
+    if (m->has_accel) {
+        if (m->ist_priority == 0 || m->ist_priority > 255) return QCEL_PLAN_E_ARG;
+        if ((rc = push(p, QCEL_AB_PRIORITY, 0, m->ist_priority, NULL))) return rc;
+    }
+
+    /* pathspace is narrowed to the manifest path by secpol's allow_attach. */
+    for (i = 0; i < sizeof derived_named / sizeof derived_named[0]; i++)
+        if ((rc = push(p, QCEL_AB_NAMED, 0, 0, derived_named[i]))) return rc;
 
     for (i = 0; i < m->n_abilities; i++) {
         const char *a = m->abilities[i];
@@ -138,11 +161,15 @@ int qcel_secpol_render(const qcel_manifest *m, const qcel_plan *p, char *buf, un
         } else if (o->kind == QCEL_AB_INTERRUPT) {
             put(&s, "interrupt:"); put_dec(&s, o->start);
             if (o->end != o->start) { put(&s, "-"); put_dec(&s, o->end); }
+        } else if (o->kind == QCEL_AB_PRIORITY) {
+            put(&s, "priority:"); put_dec(&s, o->start); put(&s, "-"); put_dec(&s, o->end);
         } else {
             put(&s, o->name);
         }
         put(&s, "\n");
     }
+    /* The driver logs and talks to the PCI server; these are the image's type names for them. */
+    put(&s, "    channel_connect:slogger_t,pci_server_t\n");
     put(&s, "};\n\n");
     put(&s, "allow_attach "); put(&s, m->secpol_type); put(&s, " {\n    ");
     put(&s, m->path); put(&s, "\n};\n");

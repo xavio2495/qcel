@@ -20,7 +20,7 @@ make -s clean >/dev/null
 # X3: the golden secpol fragment must compile with the SDP's policy compiler (local only: needs the SDP)
 if command -v secpolcompile >/dev/null 2>&1; then
   step "X3 golden secpol compiles"
-  t=$(mktemp -d); secpolcompile -o "$t/p.bin" tests/host/golden/secpol_*.txt >/dev/null 2>"$t/e" || { cat "$t/e"; bad "golden secpol does not compile"; }; rm -rf "$t"
+  t=$(mktemp -d); cat tests/host/golden/secpol_prelude.txt tests/host/golden/secpol_edu.txt > "$t/p.txt"; secpolcompile -o "$t/p.bin" "$t/p.txt" >/dev/null 2>"$t/e" || { cat "$t/e"; bad "golden secpol does not compile"; }; rm -rf "$t"
 fi
 
 # T4: tests assert orderings, counts and refusals, never wall-clock thresholds.
