@@ -44,6 +44,7 @@ struct qcel_dev_ops {
     int (*set_knob)(struct qcel_dev *, enum qcel_knob, uint32_t);
     uint64_t (*estimate_cycles)(const struct qcel_dev *, const qcel_job *);
     uint64_t (*read_cycles)(struct qcel_dev *);  /* device cycle counter */
+    int (*inject_fault)(struct qcel_dev *, unsigned kind, uint64_t arg); /* test hook; kinds as QCEL_TEST_HANG.. */
 };
 
 struct qcel_dev {
@@ -57,7 +58,8 @@ struct qcel_dev {
     qcel_cost_params cost;      /* filled by probe */
     unsigned dma_mask_bits;     /* address bits the device can drive; set by probe */
     qcel_jobtab jobs;
-    unsigned faults;            /* device misbehaviours seen, each followed by a reset */
+    unsigned faults;            /* device misbehaviours seen (bad records, hangs), each followed by a reset */
+    unsigned resets;            /* device resets issued */
 };
 
 /* Validated front end over the ops. */
@@ -66,6 +68,8 @@ int qcel_dev_submit(struct qcel_dev *d, uint32_t ctx, struct qcel_desc *desc, ui
    returns anything inconsistent the device is reset and every job still in flight completes with
    QCEL_E_RESET. Returns the number of records written, or a negative QCEL_E_* code. */
 int qcel_dev_drain(struct qcel_dev *d, struct qcel_cqe *out, uint32_t *ctxs);
+/* Resets the device and completes every job in flight with QCEL_E_RESET (same output arrays as drain). */
+int qcel_dev_reset_fail(struct qcel_dev *d, struct qcel_cqe *out, uint32_t *ctxs);
 
 extern const struct qcel_dev_ops qcel_null_ops;
 extern const struct qcel_dev_ops qcel_simnpu_ops;

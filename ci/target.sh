@@ -10,7 +10,7 @@ set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 export QNX_VM_DIR=${QNX_VM_DIR:-$HOME/projects/qnx/vm/qcel-target}
 export QEMU_BIN=${QEMU_SIMNPU:-$HOME/projects/qnx/bin/qemu-system-x86_64-simnpu}
-export QEMU_EXTRA="-device simnpu"
+export QEMU_EXTRA="-device simnpu,fault-inject=on"
 [ -x "$QEMU_BIN" ] || { echo "TARGET setup: FAIL no simnpu QEMU at $QEMU_BIN"; exit 2; }
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
@@ -30,19 +30,31 @@ checks=(
   "d2-no-lost-interrupt-10000-single|/proc/boot/qcel-server & sleep 2; /proc/boot/m3_load 10000 10 1 wait single; rc=\$?; slay -f qcel-server; exit \$rc"
   "m3-two-clients-10000-each|/proc/boot/qcel-server & sleep 2; /proc/boot/m3_load 10000 10 8 wait one & p=\$!; /proc/boot/m3_load 10000 10 8 wait two; r1=\$?; wait \$p; r2=\$?; slay -f qcel-server; exit \$((r1|r2))"
   "d5-pulse-exactly-once-10000|/proc/boot/qcel-server & sleep 2; /proc/boot/m3_load 10000 20 8 pulse pulse; rc=\$?; slay -f qcel-server; exit \$rc"
+  "a1-abi-1.0-client-against-current-server|/proc/boot/qcel-server & sleep 2; /proc/boot/m6_abi0; rc=\$?; slay -f qcel-server; exit \$rc"
+  "a3-every-typed-status-produced|/proc/boot/qcel-server & sleep 2; /proc/boot/m6_errors; rc=\$?; slay -f qcel-server; exit \$rc"
+  "h1-h2-watchdog-reset-and-bad-completion|/proc/boot/qcel-server & sleep 2; /proc/boot/m6_watchdog; rc=\$?; slay -f qcel-server; exit \$rc"
+  "a4-qcel-ctl-counts|/proc/boot/qcel-server & sleep 2; /proc/boot/m3_example; /proc/boot/qcel-ctl stats | grep -Eq '^jobs done [1-9]'; rc=\$?; slay -f qcel-server; exit \$rc"
+  "m6-rogue-software-refusals|/proc/boot/qcel-server & sleep 2; /proc/boot/rogue-client refusals; rc=\$?; slay -f qcel-server; exit \$rc"
+  "xfail-m6-rogue-dma-contained-needs-m4|/proc/boot/qcel-server & sleep 2; /proc/boot/rogue-client dma; rc=\$?; slay -f qcel-server; exit \$rc"
+  "m6-prio-client-counts|/proc/boot/qcel-server & sleep 2; /proc/boot/prio-client 10 5000 8 & p=\$!; /proc/boot/prio-client 40 5000 8; r1=\$?; wait \$p; r2=\$?; slay -f qcel-server; exit \$((r1|r2))"
   "m5-priority-10-vs-40-bound|/proc/boot/qcel-server & sleep 2; /proc/boot/m3_load 10000 10 8 wait low & p=\$!; /proc/boot/m3_load 10000 40 8 wait high; r1=\$?; wait \$p; r2=\$?; slay -f qcel-server; exit \$((r1|r2))"
 )
 cmds=()
 for c in "${checks[@]}"; do
   name=${c%%|*}; cmd=${c#*|}
   # A subshell per check, so a failing check cannot take the console session down with it.
-  cmds+=("( $cmd ) >/dev/null 2>&1; echo \"TARGET $name: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"")
+  # xfail-* checks are known to fail until the work they wait for lands: XFAIL is fine, XPASS means flip them
+  if [[ $name == xfail-* ]]; then
+    cmds+=("( $cmd ) >/dev/null 2>&1; echo \"TARGET $name: \$( [ \$? -eq 0 ] && echo XPASS || echo XFAIL )\"")
+  else
+    cmds+=("( $cmd ) >/dev/null 2>&1; echo \"TARGET $name: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"")
+  fi
 done
 
 out=$("$root/image/m0/session.sh" --timeout 900 "${cmds[@]}" 2>&1)
 status=$?
 printf '%s\n' "$out" | grep -E '^TARGET '
-fails=$(printf '%s\n' "$out" | grep -c '^TARGET .*: FAIL')
+fails=$(printf '%s\n' "$out" | grep -cE '^TARGET .*: (FAIL|XPASS)')
 total=$(printf '%s\n' "$out" | grep -c '^TARGET ')
 if [ "$status" -eq 2 ] || [ "$total" -ne "${#checks[@]}" ]; then
   echo "TARGET harness: FAIL (ran $total of ${#checks[@]} checks)"; exit 2
