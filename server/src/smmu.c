@@ -221,6 +221,12 @@ static int attribute(struct qcel_server *s, uint64_t *job_id)
     int only = -1;
 
     *job_id = 0;
+    /* A job that has already completed with a DMA error is the culprit of the fault being handled now: by the
+       time the fault is handled the device may be running someone else's job, so this is checked first. */
+    if (!s->smmu->probing && s->last_dma_ctx_id) {
+        for (i = 0; i < QCEL_MAX_CTX; i++)
+            if (s->ctx[i].used && s->ctx[i].id == s->last_dma_ctx_id) return (int)i;
+    }
     if (cur) {
         for (i = 0; i < QCEL_MAX_INFLIGHT; i++) {
             const qcel_inflight *f = &s->dev.jobs.s[i];

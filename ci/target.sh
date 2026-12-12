@@ -39,6 +39,7 @@ checks=(
   "x8-open-contexts-device-reaches-victim|/proc/boot/qcel-server & sleep 2; /proc/boot/rogue-client dma open; rc=\$?; slay -f qcel-server; exit \$rc"
   "x4-startup-selftest-blocks-stray-write|/proc/boot/qcel-server 2>/tmp/m4.log & sleep 3; slay -f qcel-server; grep -q 'self-test: passed (stray write blocked and reported)' /tmp/m4.log"
   "h3-dma-escape-20-open-contexts|/proc/boot/qcel-server & sleep 2; /proc/boot/rogue-client escape 20; rc=\$?; slay -f qcel-server; exit \$rc"
+  "h3-honest-client-unharmed-by-concurrent-escape|/proc/boot/qcel-server & sleep 2; /proc/boot/prio-client 20 20000 & p=\$!; /proc/boot/rogue-client escape 20; r1=\$?; wait \$p; r2=\$?; slay -f qcel-server; exit \$((r1|r2))"
   "h3-dma-escape-20-strict|/proc/boot/qcel-server --manifest /proc/boot/m4_strict.manifest & sleep 2; /proc/boot/rogue-client escape 20; rc=\$?; slay -f qcel-server; exit \$rc"
   "x4-confine-none-runs-with-loud-warning|/proc/boot/qcel-server --manifest /proc/boot/m4_none.manifest --selftest 2000 2>/tmp/m4n.log | grep -q '^SELFTEST PASS' && grep -q 'NOT confined' /tmp/m4n.log"
   "x8-strict-selftest-10000|/proc/boot/qcel-server --manifest /proc/boot/m4_strict.manifest --selftest 10000 | grep -q '^SELFTEST PASS'"

@@ -69,3 +69,9 @@ int qcel_queue_peek_prio(const qcel_queue *q, uint8_t *prio)
     }
     return -1;
 }
+
+qcel_qnode *qcel_queue_peek(const qcel_queue *q)
+{
+    uint8_t p;
+    return qcel_queue_peek_prio(q, &p) == 0 ? q->head[p] : NULL;
+}

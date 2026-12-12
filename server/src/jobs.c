@@ -421,8 +421,13 @@ static void feed(struct qcel_server *s)
     }
     d.budget_cycles = j->est <= 0x7fffffffu ? (uint32_t)(j->est * 2) : 0;
 #ifdef QCEL_TEST_HOOKS
-    if (s->test_budget_one) { d.budget_cycles = 1; s->test_budget_one = 0; }
-    if (s->test_bad_desc) { d.reserved = 1; s->test_bad_desc = 0; }
+    if (s->test_budget_slot1 == (unsigned)j->ctx_slot + 1) { d.budget_cycles = 1; s->test_budget_slot1 = 0; }
+    if (s->test_baddesc_slot1 == (unsigned)j->ctx_slot + 1) { d.reserved = 1; s->test_baddesc_slot1 = 0; }
+    if (s->test_fault_slot1 == (unsigned)j->ctx_slot + 1) { /* the device is idle: the dispatcher waited for it */
+        (void)s->dev.ops->inject_fault(&s->dev, s->test_fault_kind, s->test_fault_arg);
+        s->test_fault_slot1 = 0;
+        s->test_fault_running = (unsigned)(j - s->jobs) + 1u; /* nothing else is fed until it ends */
+    }
 #endif
     sg = (uint8_t *)s->sg.va + (size_t)slot * QCEL_SG_SLOT_BYTES;
     for (i = 0; i < 3; i++) {
@@ -464,7 +469,18 @@ static void *dispatcher(void *arg)
     struct qcel_server *s = arg;
     pthread_mutex_lock(&s->lock);
     for (;;) {
-        while (!(s->queue.count && s->dev.jobs.n < s->dev.jobs.limit)) pthread_cond_wait(&s->kick, &s->lock);
+        for (;;) {
+            const struct qcel_jobrec *head;
+            if (!(s->queue.count && s->dev.jobs.n < s->dev.jobs.limit) || s->test_fault_running) { pthread_cond_wait(&s->kick, &s->lock); continue; }
+            head = (const struct qcel_jobrec *)qcel_queue_peek(&s->queue);
+            /* a device fault armed for this job must start with the device idle, or the fault would land on an
+               earlier job from another client */
+            if (s->test_fault_slot1 && s->test_fault_slot1 == (unsigned)head->ctx_slot + 1 && s->dev.jobs.n > 0) {
+                pthread_cond_wait(&s->kick, &s->lock);
+                continue;
+            }
+            break;
+        }
         feed(s);
         retune(s);
     }
@@ -482,6 +498,7 @@ void qcel_complete_job(struct qcel_server *s, struct qcel_jobrec *j, const struc
     if (cqe->status == QCEL_E_DMA) s->last_dma_ctx_id = c->id;
     job_unref(s, j);
     if (c->running) c->running--;
+    if (s->test_fault_running == (unsigned)(j - s->jobs) + 1u) s->test_fault_running = 0;
     /* a killed context's job reports it, unless the device itself named the DMA error that got it killed */
     j->status = ((j->killed || c->killed) && cqe->status != QCEL_E_DMA) ? QCEL_E_CTX_KILLED : cqe->status;
     j->cycles = cqe->cycles;
@@ -615,11 +632,12 @@ int qcel_test_hook(struct qcel_server *s, int slot, uint32_t kind, uint64_t arg)
     if (kind == QCEL_TEST_KILL_SELF) return qcel_ctx_kill(s, slot);
     pthread_mutex_lock(&s->lock);
     if (kind >= QCEL_TEST_HANG && kind <= QCEL_TEST_IRQ_STORM) {
-        rc = s->dev.ops->inject_fault ? -s->dev.ops->inject_fault(&s->dev, kind, arg) : ENOTSUP;
+        if (!s->dev.ops->inject_fault) rc = ENOTSUP;
+        else { s->test_fault_kind = kind; s->test_fault_arg = arg; s->test_fault_slot1 = (unsigned)slot + 1; }
     } else if (kind == QCEL_TEST_BUDGET_ONE) {
-        s->test_budget_one = 1;
+        s->test_budget_slot1 = (unsigned)slot + 1;
     } else if (kind == QCEL_TEST_BAD_DESC) {
-        s->test_bad_desc = 1;
+        s->test_baddesc_slot1 = (unsigned)slot + 1;
     } else {
         rc = EINVAL;
     }
