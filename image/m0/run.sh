@@ -3,6 +3,7 @@
 #   run.sh             console on this terminal (Ctrl-A x quits)
 #   run.sh --harness   console on $vm/console.sock, logged to $vm/console.log; QEMU monitor on $vm/monitor.sock
 # Extra QEMU arguments after the mode are passed through. KVM is used when /dev/kvm is writable, else TCG.
+# QEMU_BIN selects another build, e.g. simnpu's: QEMU_BIN=.../simnpu/build/qemu-system-x86_64 run.sh -device simnpu
 set -euo pipefail
 vm=${QNX_VM_DIR:-$HOME/projects/qnx/vm/qcel-m0}
 [ -f "$vm/output/ifs.bin" ] || { echo "no image in $vm; run build.sh first" >&2; exit 1; }
@@ -26,4 +27,4 @@ if [ "$mode" = --harness ]; then
 else
   args+=(-serial mon:stdio)
 fi
-exec qemu-system-x86_64 "${args[@]}" "$@"
+exec "${QEMU_BIN:-qemu-system-x86_64}" "${args[@]}" "$@"
