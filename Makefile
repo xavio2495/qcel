@@ -1,12 +1,12 @@
 CC = gcc
 CFLAGS = -std=c99 -Wall -Wextra -Werror -O2
-CORE = $(wildcard core/*.c confine/*.c)
+CORE = $(wildcard core/*.c confine/*.c) server/src/devcore.c server/src/plugin_null.c
 TESTS = $(patsubst tests/host/%.c,build/%,$(wildcard tests/host/test_*.c))
 
 test: $(TESTS)
 	@for t in $(TESTS); do $$t || exit 1; done
 
-build/%: tests/host/%.c $(CORE) $(wildcard core/*.h confine/*.h)
+build/%: tests/host/%.c $(CORE) $(wildcard core/*.h confine/*.h server/src/plugin.h)
 	@mkdir -p build
 	$(CC) $(CFLAGS) -o $@ $< $(CORE)
 
@@ -28,7 +28,7 @@ fuzz-run-%: tests/fuzz/fuzz_%.c $(CORE)
 	@echo "$*: $$(grep 'cov:' build/fuzz_$*.log | tail -1)"
 
 cppcheck:
-	cppcheck --error-exitcode=1 --enable=warning,portability --std=c99 core confine tests/host
+	cppcheck --error-exitcode=1 --enable=warning,portability --std=c99 core confine server/src/devcore.c server/src/plugin_null.c tests/host
 
 clean:
 	rm -rf build
