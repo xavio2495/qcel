@@ -126,7 +126,7 @@ size_t qcel_sp_format(const char *body, size_t body_len, uint64_t version, const
     size_t i, o, vl = 0;
     uint64_t v = version;
 
-    if (!out || !sig || (!body && body_len) || version == 0) return 0;
+    if (!out || !sig || (!body && body_len) || version == 0 || body_len > QCEL_SP_MAX_FILE) return 0; /* the length is checked before the body is touched */
     if (body_len && body[body_len - 1] != '\n') return 0;
     for (i = 0; i < body_len; i++) if (body[i] == '\0') return 0;
     while (v) { ver[vl++] = (char)('0' + v % 10); v /= 10; }

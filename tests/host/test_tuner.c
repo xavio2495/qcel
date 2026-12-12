@@ -42,11 +42,11 @@ int main(void)
     sp.n_batch = 3; sp.batch_ns[0] = 0; sp.batch_ns[1] = 100000; sp.batch_ns[2] = 400000;
 
     CHECK(qcel_tune_sweep(&sp, QCEL_PREF_COOL, counting_planted, NULL, &r) == QCEL_OK);
-    CHECK(r.cfg.clk_div == 4 && r.cfg.queue_depth == 1 && r.cfg.max_job_cycles == 50000 && r.cfg.batch_window_ns == 400000);
+    CHECK(r.cfg.clk_div == 4 && r.cfg.queue_depth == 1 && r.cfg.max_job_cycles == 50000 && r.cfg.batch_window_ns == 400000); /* T4-ok: model-time arithmetic, no clock */
     CHECK(r.counts.misses == 0 && r.evals == evals_planted && r.evals >= 3 * 3 * 4 * 3 && strstr(r.why, "clock divider") && strstr(r.why, "batch window"));
     /* under the "fast" preference the same workload gives the fastest, unbatched configuration */
     CHECK(qcel_tune_sweep(&sp, QCEL_PREF_FAST, planted_eval, NULL, &r) == QCEL_OK);
-    CHECK(r.cfg.clk_div == 1 && r.cfg.batch_window_ns == 0 && r.cfg.queue_depth == 1 && r.cfg.max_job_cycles == 400000);
+    CHECK(r.cfg.clk_div == 1 && r.cfg.batch_window_ns == 0 && r.cfg.queue_depth == 1 && r.cfg.max_job_cycles == 400000); /* T4-ok: model-time arithmetic, no clock */
 
     /* bad input */
     CHECK(qcel_tune_sweep(NULL, QCEL_PREF_COOL, planted_eval, NULL, &r) == QCEL_E_INVAL);
@@ -66,6 +66,7 @@ int main(void)
     for (round = 0; round < 60; round++) {
         qcel_env e = { 1000000000ull, 100, 8, 4, 4000 };
         qcel_contract_def c[3];
+        memset(c, 0, sizeof c);
         qcel_sim_eval se;
         unsigned n = 1 + (unsigned)(rnd() % 3), i, a, b, d, m, best_found = 0;
         qcel_space s;

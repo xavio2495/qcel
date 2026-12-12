@@ -109,7 +109,7 @@ int qcel_tune_sweep(const qcel_space *sp, int pref, qcel_eval_fn eval, void *ctx
 int qcel_tune_eval_sim(void *vctx, const qcel_cfg *cfg, qcel_counts *out)
 {
     const qcel_sim_eval *e = vctx;
-    uint64_t ph[QCEL_MAX_CONTRACTS], misses = 0;
+    uint64_t ph[QCEL_MAX_CONTRACTS] = { 0 }, misses = 0;
     unsigned i, trial;
 
     memset(out, 0, sizeof *out);

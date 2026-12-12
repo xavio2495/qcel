@@ -81,10 +81,10 @@ struct dev_eval {
 static int buf_new(struct dev_eval *d, int k)
 {
     d->buf[k].shm = shm_open(SHM_ANON, O_RDWR | O_CREAT, 0600);
-    if (d->buf[k].shm < 0 || ftruncate(d->buf[k].shm, 1 << 22) != 0) return -1;
-    d->buf[k].mem = mmap(NULL, 1 << 22, PROT_READ | PROT_WRITE, MAP_SHARED, d->buf[k].shm, 0);
+    if (d->buf[k].shm < 0 || ftruncate(d->buf[k].shm, 1 << 20) != 0) return -1;
+    d->buf[k].mem = mmap(NULL, 1 << 20, PROT_READ | PROT_WRITE, MAP_SHARED, d->buf[k].shm, 0);
     if (d->buf[k].mem == MAP_FAILED) return -1;
-    return qcel_import(d->fd, d->buf[k].shm, 1 << 22, &d->buf[k].id);
+    return qcel_import(d->fd, d->buf[k].shm, 1 << 20, &d->buf[k].id);
 }
 
 /* A GEMM job of about `cycles` device cycles: a cube whose MAC count fills them (64 MACs per cycle, 200 overhead). */
@@ -92,7 +92,7 @@ static void gemm_req(struct dev_eval *d, qcel_submit_t *r, uint64_t cycles)
 {
     uint64_t macs = cycles > 200 ? (cycles - 200) * 64 : 64, side = 1;
     while ((side + 1) * (side + 1) * (side + 1) <= macs && side < 4096) side++;
-    if (side * side > (1 << 22)) side = 2048;
+    if (side * side > (1 << 20)) side = 1024;
     memset(r, 0, sizeof *r);
     r->op = QCEL_OP_GEMM_INT8;
     r->in.buf_id = d->buf[0].id; r->in.len = (uint32_t)(side * side);
