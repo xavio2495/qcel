@@ -81,7 +81,12 @@ struct qcel_server {
     struct qcel_dmabuf sg;    /* scatter-gather tables, one set per in-flight slot */
     pthread_t dispatcher, watchdog;
     uint64_t done_seq, kills, spurious;
-    uint32_t test_budget_one, test_bad_desc; /* one-shot failure forcing (test hooks) */
+    /* One-shot failure forcing for tests. Each applies to the next job of the context that armed it (slot + 1;
+       0 = not armed), so a concurrent honest client's jobs are never hit by someone else's fault. */
+    unsigned test_budget_slot1, test_baddesc_slot1, test_fault_slot1;
+    unsigned test_fault_running; /* job id + 0 of the injected-fault job while it is on the device */
+    uint32_t test_fault_kind;
+    uint64_t test_fault_arg;
     pthread_cond_t kick;      /* queue or capacity changed */
     struct qcel_smmu *smmu;   /* NULL when confine = none */
     uint64_t last_dma_ctx_id; /* context of the latest job that completed with a DMA error; 0 once used */

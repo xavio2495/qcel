@@ -25,6 +25,8 @@ void qcel_queue_init(qcel_queue *q);
 int qcel_queue_push(qcel_queue *q, qcel_qnode *n, uint8_t prio);
 /* Removes the oldest node of the highest non-empty priority; NULL if empty. */
 qcel_qnode *qcel_queue_pop(qcel_queue *q);
+/* The node qcel_queue_pop would return next, without removing it; NULL if empty. */
+qcel_qnode *qcel_queue_peek(const qcel_queue *q);
 /* Highest priority with a queued node. Returns 0, or -1 if the queue is empty. */
 int qcel_queue_peek_prio(const qcel_queue *q, uint8_t *prio);
 /* Removes a queued node. Returns 0, or -1 if it is not queued. The node must belong to this queue if queued. */
