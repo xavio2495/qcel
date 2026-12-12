@@ -23,6 +23,20 @@ if command -v secpolcompile >/dev/null 2>&1; then
   t=$(mktemp -d); cat tests/host/golden/secpol_prelude.txt tests/host/golden/secpol_edu.txt > "$t/p.txt"; secpolcompile -o "$t/p.bin" "$t/p.txt" >/dev/null 2>"$t/e" || { cat "$t/e"; bad "golden secpol does not compile"; }; rm -rf "$t"
 fi
 
+# Packaging (local only: needs the SDP's qcc): the installable set builds, and the packaged server is the
+# production build: it must not contain the test-only fault-injection devctl.
+if command -v qcc >/dev/null 2>&1; then
+  step "packaging builds without test hooks"
+  st=$(mktemp -d)
+  if make -s -C packaging CC="qcc -Vgcc_ntox86_64" AR=ntox86_64-ar B="$st/b" DESTDIR="$st/root" install >"$st/log" 2>&1; then
+    nm=$(command -v x86_64-pc-nto-qnx8.0.0-nm || echo nm)
+    if "$nm" "$st/root/usr/sbin/qcel-server" | grep -q qcel_test_hook; then bad "packaged qcel-server contains test hooks"; fi
+  else
+    tail -20 "$st/log"; bad "packaging build failed"
+  fi
+  rm -rf "$st"
+fi
+
 # T4: tests assert orderings, counts and refusals, never wall-clock thresholds.
 step "T4 no timing assertions"
 if grep -rnE '(CHECK|assert|EXPECT|ASSERT)[A-Z_]*\(.*(clock_gettime|gettimeofday|\btime\(|elapsed|_(ns|us|ms)\b|(usec|msec|nsec)s?\b)' \

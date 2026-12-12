@@ -1,0 +1,29 @@
+# Maintainer: qcel developers
+pkgname=qcel
+pkgver=0.1.0
+pkgrel=0
+pkgdesc="DMA-confined NPU driver for QNX 8.0 (DDK resource manager, smmuman) and the libqcel client ABI"
+url="https://example.invalid/qcel"   # set to the public repository URL at release
+arch="x86_64"                        # tested on QNX 8.0 x86_64 (QEMU q35 + intel-iommu) only
+license="Apache-2.0"
+makedepends=""
+subpackages="$pkgname-dev libqcel:libs"
+options="!check"                     # the checks need the QEMU guest harness (ci/target.sh), not the build host
+source="$pkgname-$pkgver.tar.gz::https://example.invalid/qcel/archive/v$pkgver.tar.gz"
+builddir="$srcdir/$pkgname-$pkgver"
+
+build() {
+	make -C packaging
+}
+
+package() {
+	make -C packaging DESTDIR="$pkgdir" PREFIX=/usr install
+}
+
+libs() {
+	pkgdesc="libqcel: client library for the qcel accelerator driver"
+	amove usr/lib/libqcel.so.*
+}
+
+# generated with `abuild checksum` from the release tarball
+sha512sums=""
