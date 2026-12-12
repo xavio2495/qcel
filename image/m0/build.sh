@@ -28,6 +28,7 @@ done
 # Tools (qcel-ctl and friends), same flags
 for src in "$here"/../../tools/*.c; do
   [ -e "$src" ] || continue
+  case "$src" in */qcel-tune.c|*/qcel-sign.c) continue;; esac   # built below, from several sources
   bin="$vm/bin/$(basename "$src" .c)"
   qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -DQCEL_TEST_HOOKS -o "$bin" "$src"
   echo "[perms=0755] $(basename "$bin")=$bin" >> "$vm/local/snippets/ifs_files.custom.tests"
@@ -50,6 +51,11 @@ qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-stron
     -o "$vm/bin/qcel-confine" "$repo/confine/qnx/main.c" "$repo/confine/qnx/launch.c" \
     "$repo/confine/manifest.c" "$repo/confine/plan.c" "$repo/confine/facts.c" "$repo/confine/mcfg.c" -lpci
 echo "[perms=0755] qcel-confine=$vm/bin/qcel-confine" >> "$vm/local/snippets/ifs_files.custom.tests"
+# The commissioning tuner (shares the core and the mode-file parser with the host build)
+qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 \
+    -o "$vm/bin/qcel-tune" "$repo/tools/qcel-tune.c" "$repo/core/tuner.c" "$repo/core/modes_core.c" "$repo/core/sched.c" \
+    "$repo/core/validator.c" "$repo/core/cost.c" "$repo/modes/modefile.c"
+echo "[perms=0755] qcel-tune=$vm/bin/qcel-tune" >> "$vm/local/snippets/ifs_files.custom.tests"
 # The qcel-modes daemon and its on-target check script
 qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 \
     -o "$vm/bin/qcel-modes" "$repo/modes/qnx/daemon.c" "$repo/modes/qnx/knobs.c" "$repo/modes/ctl.c" "$repo/modes/modefile.c" \
