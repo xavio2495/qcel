@@ -52,6 +52,10 @@ typedef struct {
     uint8_t n_modes;
 
     char secpol_type[QCEL_MF_NAME_LEN];
+    char controller_type[QCEL_MF_NAME_LEN]; /* secpol type allowed to call the controller commands; "" = none */
+    uint8_t has_controller_uid;
+    uint32_t controller_uid;  /* used when no security policy gives clients a type */
+    uint64_t f_nominal_hz;    /* nominal device clock, default 1e9: turns cycles into model time */
     char abilities[QCEL_MF_MAX_ABILITIES][QCEL_MF_NAME_LEN];
     uint8_t n_abilities;
 } qcel_manifest;

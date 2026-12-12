@@ -50,7 +50,7 @@ static void wset(qcel_admit_why *w, int code, int idx)
     w->code = code; w->contract = idx;
 }
 
-int qcel_admit_check(const qcel_env *env, const qcel_contract *c, unsigned n, const qcel_cfg *cfg, qcel_admit_why *w)
+int qcel_admit_check(const qcel_env *env, const qcel_contract_def *c, unsigned n, const qcel_cfg *cfg, qcel_admit_why *w)
 {
     qcel_task t[QCEL_MAX_CONTRACTS];
     uint64_t b_ns;
@@ -101,7 +101,7 @@ int qcel_admit_check(const qcel_env *env, const qcel_contract *c, unsigned n, co
 /* One knob at a time, in the safe order. */
 enum { K_JOB_DOWN, K_CLK_FAST, K_DEPTH_DOWN, K_BATCH_DOWN, K_CLK_SLOW, K_JOB_UP, K_DEPTH_UP, K_BATCH_UP, K_N };
 
-int qcel_plan_transition(const qcel_env *env, const qcel_contract *c, unsigned n, const qcel_cfg *a, const qcel_cfg *b,
+int qcel_plan_transition(const qcel_env *env, const qcel_contract_def *c, unsigned n, const qcel_cfg *a, const qcel_cfg *b,
                          qcel_cfg steps[QCEL_MAX_STEPS], unsigned *n_steps, qcel_admit_why *w)
 {
     qcel_cfg cur;
@@ -145,7 +145,7 @@ uint64_t qcel_refsim_events;
 
 static uint64_t gcd64(uint64_t a, uint64_t b) { while (b) { uint64_t t = a % b; a = b; b = t; } return a; }
 
-int qcel_hyperperiod_ns(const qcel_contract *c, unsigned n, uint64_t cap_ns, uint64_t *out)
+int qcel_hyperperiod_ns(const qcel_contract_def *c, unsigned n, uint64_t cap_ns, uint64_t *out)
 {
     uint64_t h = 1;
     unsigned i;
@@ -164,7 +164,7 @@ int qcel_hyperperiod_ns(const qcel_contract *c, unsigned n, uint64_t cap_ns, uin
 
 struct sj { uint64_t eligible, release, cost; int who; uint32_t prio; };
 
-int qcel_refsim(const qcel_env *env, const qcel_contract *c, unsigned n, const qcel_cfg *cfg, const uint64_t *phase_ns,
+int qcel_refsim(const qcel_env *env, const qcel_contract_def *c, unsigned n, const qcel_cfg *cfg, const uint64_t *phase_ns,
                 uint64_t horizon_ns, uint64_t *worst_ns)
 {
     static struct sj fifo[64];

@@ -151,7 +151,16 @@ static int s_inject(struct qcel_dev *d, unsigned kind, uint64_t arg)
 static uint32_t s_cur_job(struct qcel_dev *d) { return rd(d, 0x058); }
 static int s_faulted(struct qcel_dev *d) { return (rd(d, R_STATUS) & 8u) != 0; }
 
-const struct qcel_dev_ops qcel_simnpu_ops = { s_probe, s_init_rings, s_submit, s_drain, s_reset, s_knob, s_est, s_cycles, s_inject, s_cur_job, s_faulted };
+/* The thermal model is present only with the device's thermal switch; STATUS.HOT is its hysteresis output. */
+static int s_thermal(struct qcel_dev *d, unsigned *hot, unsigned *temp_mc)
+{
+    if (!(rd(d, R_CAPS) & 16u)) return -ENOTSUP;
+    *hot = (rd(d, R_STATUS) & 64u) != 0;
+    *temp_mc = rd(d, 0x064);
+    return 0;
+}
+
+const struct qcel_dev_ops qcel_simnpu_ops = { s_probe, s_init_rings, s_submit, s_drain, s_reset, s_knob, s_est, s_cycles, s_inject, s_cur_job, s_faulted, s_thermal };
 
 size_t qcel_simnpu_priv_size(void) { return sizeof(struct snpu); }
 

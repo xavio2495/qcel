@@ -83,6 +83,7 @@ static int bring_up(struct qcel_server *s, const char *manifest)
     /* the window goes up before anything can start the device (see smmu.c) */
     rc = qcel_smmu_start(s);
     if (rc) { qcel_log(SLOG2_ERROR, "IOMMU window failed (%d): refusing to start; set confine = \"none\" to run unconfined", rc); return rc; }
+    qcel_modes_init(s);
     rc = qcel_jobs_init(s);
     if (rc) { qcel_log(SLOG2_ERROR, "dispatcher start failed (%d)", rc); return rc; }
     rc = s->dev.ops->init_rings(&s->dev);

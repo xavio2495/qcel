@@ -29,7 +29,7 @@ static qcel_cfg make_cfg(const qcel_env *e)
     return c;
 }
 
-static unsigned make_contracts(qcel_contract *c, const qcel_env *e)
+static unsigned make_contracts(qcel_contract_def *c, const qcel_env *e)
 {
     unsigned n = 1 + (unsigned)(rnd() % 5), i;
     for (i = 0; i < n; i++) {
@@ -44,7 +44,7 @@ static unsigned make_contracts(qcel_contract *c, const qcel_env *e)
 }
 
 static uint64_t gcd(uint64_t a, uint64_t b) { while (b) { uint64_t t = a % b; a = b; b = t; } return a; }
-static uint64_t hyper(const qcel_contract *c, unsigned n)
+static uint64_t hyper(const qcel_contract_def *c, unsigned n)
 {
     uint64_t h = 1;
     unsigned i;
@@ -53,7 +53,7 @@ static uint64_t hyper(const qcel_contract *c, unsigned n)
 }
 
 /* The reference simulator must not see a miss anywhere in a configuration the check accepted. */
-static int sim_clean(const qcel_env *e, const qcel_contract *c, unsigned n, const qcel_cfg *cfg)
+static int sim_clean(const qcel_env *e, const qcel_contract_def *c, unsigned n, const qcel_cfg *cfg)
 {
     uint64_t ph[QCEL_MAX_CONTRACTS] = { 0 }, h = hyper(c, n);
     unsigned i, trial;
@@ -72,7 +72,7 @@ int main(void)
     /* a worked example with the refusal text of the design notes */
     {
         qcel_env e = { 1000000000ull, 100, 8, 4, 4000 };
-        qcel_contract c = { "ctl-loop", 50, 10000000ull, 10000000ull, 1000 };
+        qcel_contract_def c = { "ctl-loop", 50, 10000000ull, 10000000ull, 1000 };
         qcel_cfg ok = { 1, 1, 2000, 0 }, bad = { 1, 1, 2000, 10000000ull };
         CHECK(qcel_admit_check(&e, &c, 1, &ok, &w) == QCEL_OK);
         CHECK(qcel_admit_check(&e, &c, 1, &bad, &w) == QCEL_E_UNSCHED);
@@ -89,7 +89,7 @@ int main(void)
 
     for (round = 0; round < 20000; round++) {
         qcel_env e = make_env();
-        qcel_contract c[QCEL_MAX_CONTRACTS];
+        qcel_contract_def c[QCEL_MAX_CONTRACTS];
         unsigned n = make_contracts(c, &e);
         qcel_cfg a = make_cfg(&e), b = make_cfg(&e);
         qcel_cfg steps[QCEL_MAX_STEPS];

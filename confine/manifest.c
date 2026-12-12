@@ -2,7 +2,7 @@
 #include <string.h>
 
 enum { K_PCI, K_BARS, K_IRQ, K_PATH, K_POOL, K_WINDOW, K_CONFINE, K_MAXJOB, K_QDEPTH, K_IST,
-       K_MODES, K_SECTYPE, K_ABIL, K_MODE, K_GID, K_COUNT };
+       K_MODES, K_SECTYPE, K_ABIL, K_MODE, K_GID, K_CTYPE, K_CUID, K_FHZ, K_COUNT };
 enum { S_NONE, S_DEVICE, S_DMA, S_ACCEL, S_SECURITY };
 
 static const struct { int sec; const char *name; int key; } keys[] = {
@@ -11,7 +11,8 @@ static const struct { int sec; const char *name; int key; } keys[] = {
     { S_DMA, "confine", K_CONFINE }, { S_ACCEL, "max_job_cycles", K_MAXJOB },
     { S_ACCEL, "queue_depth", K_QDEPTH }, { S_ACCEL, "ist_priority", K_IST },
     { S_ACCEL, "allowed_modes", K_MODES }, { S_SECURITY, "secpol_type", K_SECTYPE },
-    { S_SECURITY, "abilities", K_ABIL }
+    { S_SECURITY, "abilities", K_ABIL },
+    { S_SECURITY, "controller_type", K_CTYPE }, { S_SECURITY, "controller_uid", K_CUID }, { S_ACCEL, "f_nominal_hz", K_FHZ }
 };
 #define NKEYS (sizeof keys / sizeof keys[0])
 static const char *const sec_names[] = { "", "device", "dma", "accel", "security" };
@@ -265,6 +266,18 @@ static int set_value(qcel_manifest *m, int key, const char *p)
         rc = parse_str(&p, m->secpol_type, sizeof m->secpol_type); if (rc) return rc;
         if (!name_ok(m->secpol_type, 1, 0)) return QCEL_MF_E_VALUE;
         break;
+    case K_CTYPE:
+        rc = parse_str(&p, m->controller_type, sizeof m->controller_type); if (rc) return rc;
+        if (!name_ok(m->controller_type, 1, 0)) return QCEL_MF_E_VALUE;
+        break;
+    case K_CUID:
+        rc = parse_uint(&p, &v); if (rc) return rc;
+        if (v > 0xffffffffu) return QCEL_MF_E_VALUE;
+        m->controller_uid = (uint32_t)v; m->has_controller_uid = 1; break;
+    case K_FHZ:
+        rc = parse_uint(&p, &v); if (rc) return rc;
+        if (v < 1000 || v > 10000000000ull) return QCEL_MF_E_VALUE;
+        m->f_nominal_hz = v; break;
     case K_ABIL:
         rc = parse_list(&p, QCEL_MF_MAX_ABILITIES, &cnt, item_ability, &lc); if (rc) return rc;
         m->n_abilities = (uint8_t)cnt; break;
@@ -330,6 +343,7 @@ int qcel_manifest_parse(const char *buf, size_t len, qcel_manifest *out, unsigne
     if (!out) return QCEL_MF_E_ARG;
     memset(out, 0, sizeof *out);
     out->mode = 0660;
+    out->f_nominal_hz = 1000000000ull;
     if (!buf && len) return QCEL_MF_E_ARG;
     if (len > QCEL_MF_MAX_FILE) return QCEL_MF_E_TOOBIG;
 

@@ -47,6 +47,7 @@ struct qcel_dev_ops {
     int (*inject_fault)(struct qcel_dev *, unsigned kind, uint64_t arg); /* test hook; kinds as QCEL_TEST_HANG.. */
     uint32_t (*cur_job)(struct qcel_dev *);   /* device-side id of the job it is executing, 0 if none; may be NULL */
     int (*faulted)(struct qcel_dev *);        /* non-zero while the device reports a DMA fault; may be NULL */
+    int (*read_thermal)(struct qcel_dev *, unsigned *hot, unsigned *temp_mc); /* 0, or -ENOTSUP without a thermal model */
 };
 
 struct qcel_dev {
