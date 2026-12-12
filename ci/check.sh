@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Repository gate: what every merge to main must pass. Needs only a Linux toolchain (no QNX SDP).
+#   ci/check.sh            all checks
+#   ci/check.sh fast       skip the fuzz smoke runs
+# Checks: host build with gcc and clang (-Werror), host tests, ASan+UBSan, libFuzzer smoke, cppcheck,
+# T4 (no timing thresholds in tests), T5 (no QNX SDP material or built binaries), GPL boundary.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+fail=0
+step() { printf '== %s\n' "$1"; }
+bad() { printf 'FAIL: %s\n' "$1"; fail=1; }
+
+step "build + tests (gcc)";   make -s clean >/dev/null; make -s test CC=gcc   || bad "tests (gcc)"
+step "build + tests (clang)"; make -s clean >/dev/null; make -s test CC=clang || bad "tests (clang)"
+step "ASan + UBSan";          make -s sanitize || bad "sanitize"
+if [ "${1:-}" != fast ]; then step "fuzz smoke"; make -s fuzz-smoke >/dev/null 2>&1 || bad "fuzz-smoke"; fi
+step "cppcheck";              make -s cppcheck >/dev/null 2>&1 || bad "cppcheck"
+make -s clean >/dev/null
+
+# T4: tests assert orderings, counts and refusals, never wall-clock thresholds.
+step "T4 no timing assertions"
+if grep -rnE '(CHECK|assert|EXPECT|ASSERT)[A-Z_]*\(.*(clock_gettime|gettimeofday|\btime\(|elapsed|_(ns|us|ms)\b|(usec|msec|nsec)s?\b)' \
+     tests 2>/dev/null; then bad "a test asserts on time"; fi
+
+# T5: nothing from the QNX SDP, and no built artefacts, may be committed.
+step "T5 no SDP material or binaries"
+tracked=$(git ls-files)
+if printf '%s\n' "$tracked" | grep -E '\.(ifs|img|qcow2|vmdk|o|a|so|sym)$|(^|/)(qnxsdp-env\.sh|smmu\.h|smmuman\.h|devctl\.h|neutrino\.h|pci\.h|cap_msi\.h)$'; then
+  bad "SDP header or built artefact tracked"
+fi
+while IFS= read -r f; do
+  [ -f "$f" ] || continue
+  head -c 4 "$f" | grep -q $'\x7fELF' && bad "ELF binary tracked: $f"
+done <<< "$tracked"
+if git grep -nIE 'QNX Software Systems|BlackBerry Limited|Copyright .*QNX' -- . ':!ci/check.sh' >/dev/null; then
+  git grep -nIE 'QNX Software Systems|BlackBerry Limited|Copyright .*QNX' -- . ':!ci/check.sh'; bad "QNX copyright text tracked"
+fi
+
+# GPL boundary: qcel is Apache-2.0; GPL code (simnpu, the Hailo patch) never lands here.
+step "GPL boundary"
+if git grep -nIE 'GNU General Public License|SPDX-License-Identifier: *GPL' -- . ':!ci/check.sh' ':!LICENSE'; then bad "GPL text in qcel"; fi
+
+# No documentation files except README.md are committed (repository rule).
+step "no .md except README.md"
+if printf '%s\n' "$tracked" | grep -E '\.md$' | grep -vx 'README.md'; then bad ".md file tracked"; fi
+
+[ $fail = 0 ] && echo "ALL CHECKS PASSED" || echo "CHECKS FAILED"
+exit $fail
