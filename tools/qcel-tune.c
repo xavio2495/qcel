@@ -9,10 +9,12 @@
  *             --contract NAME:TYPE:PRIO:PERIOD_US:DEADLINE_US:WCET_CYCLES   (repeat)
  *             --clk 1,2,4 --depth 1,2,4 --max 50000,100000 --batch-ns 0,100000
  *
- * --sim scores with the reference simulator (any host). --device measures on the running driver at
- * /dev/qcel/0 (QNX; needs the controller role): every candidate is applied, then the declared jobs are run as a
- * worst-case burst (the device kept full with best-effort jobs, every contract job released together) and each
- * contract's response is read in device cycles. No wall-clock time enters a score.
+ * --sim scores with the reference simulator on the declared worst-case job sizes. --device first MEASURES each
+ * contract's job on the running driver at /dev/qcel/0 (QNX): the job is run several times alone and the
+ * largest cost the device reports, in device cycles, replaces the declared one; the sweep then scores every
+ * candidate with the reference simulator on those measured costs. The driver's own configuration is never
+ * touched. Scoring is by counts and no wall-clock time enters it (response times are model time, derived from
+ * device cycles and the nominal clock).
  */
 #include <inttypes.h>
 #include <stdio.h>
@@ -69,78 +71,48 @@ static int parse_contract(const char *s, qcel_contract_def *c, char *type, size_
 #ifdef __QNX__
 /* ---- measuring on the device ---- */
 
-struct dev_eval {
-    int fd;
-    const qcel_env *env;
-    const qcel_contract_def *c;
-    unsigned n;
-    struct { int shm; int8_t *mem; uint32_t id; } buf[3];
-    uint64_t overhead;
-};
-
-static int buf_new(struct dev_eval *d, int k)
-{
-    d->buf[k].shm = shm_open(SHM_ANON, O_RDWR | O_CREAT, 0600);
-    if (d->buf[k].shm < 0 || ftruncate(d->buf[k].shm, 1 << 20) != 0) return -1;
-    d->buf[k].mem = mmap(NULL, 1 << 20, PROT_READ | PROT_WRITE, MAP_SHARED, d->buf[k].shm, 0);
-    if (d->buf[k].mem == MAP_FAILED) return -1;
-    return qcel_import(d->fd, d->buf[k].shm, 1 << 20, &d->buf[k].id);
-}
-
-/* A GEMM job of about `cycles` device cycles: a cube whose MAC count fills them (64 MACs per cycle, 200 overhead). */
-static void gemm_req(struct dev_eval *d, qcel_submit_t *r, uint64_t cycles)
+/* One GEMM job of about `cycles` device cycles: a cube whose MAC count fills them (64 MACs per cycle, 200 overhead). */
+static void gemm_req(qcel_submit_t *r, const uint32_t id[3], uint64_t cycles)
 {
     uint64_t macs = cycles > 200 ? (cycles - 200) * 64 : 64, side = 1;
-    while ((side + 1) * (side + 1) * (side + 1) <= macs && side < 4096) side++;
-    if (side * side > (1 << 20)) side = 1024;
+    while ((side + 1) * (side + 1) * (side + 1) <= macs && side < 1024) side++;
     memset(r, 0, sizeof *r);
     r->op = QCEL_OP_GEMM_INT8;
-    r->in.buf_id = d->buf[0].id; r->in.len = (uint32_t)(side * side);
-    r->wt.buf_id = d->buf[1].id; r->wt.len = (uint32_t)(side * side);
-    r->out.buf_id = d->buf[2].id; r->out.len = (uint32_t)(side * side);
+    r->in.buf_id = id[0]; r->in.len = (uint32_t)(side * side);
+    r->wt.buf_id = id[1]; r->wt.len = (uint32_t)(side * side);
+    r->out.buf_id = id[2]; r->out.len = (uint32_t)(side * side);
     r->dims[0] = r->dims[1] = r->dims[2] = (uint32_t)side;
 }
 
-static int dev_eval_fn(void *vctx, const qcel_cfg *cfg, qcel_counts *out)
+/* The largest cost the device reports for each contract's job over several solo runs. */
+static int measure_wcet(qcel_contract_def *c, unsigned n, unsigned *overhead, unsigned *depth_max)
 {
-    struct dev_eval *d = vctx;
-    qcel_config_t now;
-    qcel_cfg c = *cfg;
-    unsigned round, i, k;
-    uint64_t filler = cfg->max_job_cycles > 520000 ? 520000 : cfg->max_job_cycles; /* the device's own MAC limit caps one job */
-
-    memset(out, 0, sizeof *out);
-    for (i = 0; i < d->n; i++) if (d->c[i].wcet_cycles > cfg->max_job_cycles) out->drops++;
-    if (out->drops) { out->misses = out->drops; return 0; }
-    if (qcel_config_set(d->fd, &c, &now) != 0) return -1;
-    for (round = 0; round < 3; round++) {
-        qcel_submit_t r[QCEL_MAX_CONTRACTS + 8];
-        uint64_t ids[QCEL_MAX_CONTRACTS + 8];
-        unsigned nj = 0;
-        qcel_wait_t w;
-        /* fillers first, at the lowest priority: the queue the contract jobs arrive behind */
-        pthread_setschedprio(pthread_self(), 1);
-        for (k = 0; k < cfg->queue_depth && nj < 8; k++) {
-            gemm_req(d, &r[nj], filler);
-            if (qcel_submit(d->fd, &r[nj])) return -1;
-            ids[nj] = r[nj].job_id; nj++;
-        }
-        for (i = 0; i < d->n; i++) {
-            pthread_setschedprio(pthread_self(), (int)d->c[i].prio);
-            gemm_req(d, &r[nj], d->c[i].wcet_cycles);
-            if (qcel_submit(d->fd, &r[nj])) return -1;
-            ids[nj] = r[nj].job_id; nj++;
-        }
-        pthread_setschedprio(pthread_self(), 10);
-        for (k = 0; k < nj; k++) {
-            uint64_t ns;
-            if (qcel_wait(d->fd, ids[k], &w) || w.status != QCEL_E_OK) return -1;
-            if (k < nj - d->n) continue; /* a filler */
-            i = k - (nj - d->n);
-            ns = qcel_cycles_to_ns(w.wait_cycles, cfg->clk_div, d->env->f_hz);
-            if (ns == UINT64_MAX || ns + cfg->batch_window_ns > d->c[i].deadline_ns) out->misses++;
-        }
+    int fd, shm[3];
+    uint32_t id[3];
+    unsigned i, k, run;
+    qcel_caps_t caps;
+    if (qcel_open("/dev/qcel/0", &fd) || qcel_caps(fd, &caps)) return -1;
+    for (k = 0; k < 3; k++) {
+        int8_t *m;
+        shm[k] = shm_open(SHM_ANON, O_RDWR | O_CREAT, 0600);
+        if (shm[k] < 0 || ftruncate(shm[k], 1 << 20) != 0) return -1;
+        m = mmap(NULL, 1 << 20, PROT_READ | PROT_WRITE, MAP_SHARED, shm[k], 0);
+        if (m == MAP_FAILED || qcel_import(fd, shm[k], 1 << 20, &id[k])) return -1;
     }
+    for (i = 0; i < n; i++) {
+        uint64_t worst = 0;
+        for (run = 0; run < 5; run++) {
+            qcel_submit_t r;
+            qcel_wait_t w;
+            gemm_req(&r, id, c[i].wcet_cycles);
+            if (qcel_submit(fd, &r) || qcel_wait(fd, r.job_id, &w) || w.status != QCEL_E_OK) return -1;
+            if (w.cycles > worst) worst = w.cycles;
+        }
+        fprintf(stderr, "# contract %s: declared %" PRIu64 " cycles, device measured %" PRIu64 " (largest of 5 solo runs)\n", c[i].name, c[i].wcet_cycles, worst);
+        if (worst > c[i].wcet_cycles) c[i].wcet_cycles = worst; /* never score on less than the device showed */
+    }
+    *overhead = caps.job_overhead;
+    *depth_max = caps.queue_depth;
     return 0;
 }
 #endif
@@ -177,31 +149,23 @@ int main(int argc, char **argv)
     if (use_dev < 0 || !mode || !nc || !qcel_modes_name_ok(mode)) goto usage;
     env.depth_max = 64;
 
-    if (!use_dev) {
+    if (use_dev) {
+#ifdef __QNX__
+        unsigned ovh = 0, dmax = 0;
+        if (measure_wcet(c, nc, &ovh, &dmax)) { fprintf(stderr, "qcel-tune: cannot measure on the driver at /dev/qcel/0\n"); return 1; }
+        env.ring_overhead_cycles = ovh;
+        if (dmax >= 1 && dmax <= 64) env.depth_max = dmax;
+#else
+        fprintf(stderr, "qcel-tune: --device needs the QNX build\n");
+        return 2;
+#endif
+    }
+    {
         qcel_sim_eval se;
         uint64_t h;
         if (qcel_hyperperiod_ns(c, nc, 200000000ull, &h) != 0) { fprintf(stderr, "qcel-tune: the periods have no hyperperiod within the analysis bound\n"); return 1; }
         se.env = &env; se.contracts = c; se.n = nc; se.horizon_ns = 2 * h;
         rc = qcel_tune_sweep(&sp, pref, qcel_tune_eval_sim, &se, &res);
-    } else {
-#ifdef __QNX__
-        struct dev_eval d;
-        qcel_caps_t caps;
-        memset(&d, 0, sizeof d);
-        d.env = &env; d.c = c; d.n = nc;
-        if (qcel_open("/dev/qcel/0", &d.fd) || qcel_caps(d.fd, &caps)) { fprintf(stderr, "qcel-tune: cannot open the driver\n"); return 1; }
-        for (i = 0; i < 3; i++) if (buf_new(&d, (int)i)) { fprintf(stderr, "qcel-tune: cannot share buffers with the driver\n"); return 1; }
-        env.ring_overhead_cycles = caps.job_overhead;
-        env.depth_max = caps.queue_depth;
-        rc = qcel_tune_sweep(&sp, pref, dev_eval_fn, &d, &res);
-        {   qcel_config_t keep; /* leave the driver as it was found: the widest configuration */
-            qcel_cfg wide = { 1, caps.queue_depth, caps.max_job_cycles, 0 };
-            (void)qcel_config_get(d.fd, &keep); (void)qcel_config_set(d.fd, &wide, &keep);
-        }
-#else
-        fprintf(stderr, "qcel-tune: --device needs the QNX build\n");
-        return 2;
-#endif
     }
     if (rc) { fprintf(stderr, "qcel-tune: the sweep could not run (%d)\n", rc); return 1; }
 
