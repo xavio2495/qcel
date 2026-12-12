@@ -21,6 +21,7 @@
 #define QCEL_SELFTEST_CTX 0xffffffffu
 
 struct qcel_ext { uint64_t bus; uint32_t len; };
+struct qcel_smmu;   /* smmu.c */
 
 /* An imported client buffer: the mapping and the physical extents that back it. */
 struct qcel_sbuf {
@@ -35,6 +36,7 @@ struct qcel_sbuf {
 struct qcel_ctxrec {
     uint8_t used, closing, has_event, killed;
     uint32_t id;
+    pid_t pid;                 /* client process, for the fault log */
     unsigned nbufs, njobs, running;
     struct sigevent ev;
     rcvid_t ev_rcvid;
@@ -44,7 +46,7 @@ enum { J_FREE, J_QUEUED, J_RUNNING, J_DONE };
 
 struct qcel_jobrec {
     qcel_qnode node;           /* first, so a queue node casts back to its job */
-    uint8_t state, orphan, sg_slot, prio, killed;
+    uint8_t state, orphan, sg_slot, prio, killed, smmu_mapped;
     int ctx_slot;
     uint64_t id;               /* client-visible, never reused */
     uint16_t op;
@@ -81,6 +83,8 @@ struct qcel_server {
     uint64_t done_seq, kills;
     uint32_t test_budget_one, test_bad_desc; /* one-shot failure forcing (test hooks) */
     pthread_cond_t kick;      /* queue or capacity changed */
+    struct qcel_smmu *smmu;   /* NULL when confine = none */
+    uint64_t last_dma_ctx_id; /* context of the latest job that completed with a DMA error; 0 once used */
 };
 
 #define QCEL_SG_SLOT_BYTES (3u * QCEL_SG_ENTRIES * 16u)
@@ -109,9 +113,25 @@ void qcel_stats_fill(struct qcel_server *s, qcel_stats_t *out);
 int qcel_test_hook(struct qcel_server *s, int slot, uint32_t kind, uint64_t arg);
 #endif
 
-/* Confinement hook points (no-ops until the IOMMU work): called with the lock held. */
-int qcel_hook_map(struct qcel_server *s, const struct qcel_sbuf *b);
-void qcel_hook_unmap(struct qcel_server *s, const struct qcel_sbuf *b);
+/* Confinement hooks (smmu.c). Called with the lock held; all are no-ops when the window is off. */
+int qcel_hook_map(struct qcel_server *s, const struct qcel_sbuf *b);      /* import: open-contexts maps the buffer */
+void qcel_hook_unmap(struct qcel_server *s, const struct qcel_sbuf *b);   /* release */
+int qcel_hook_job_map(struct qcel_server *s, struct qcel_jobrec *j);      /* strict: before the device sees the job */
+void qcel_hook_job_unmap(struct qcel_server *s, struct qcel_jobrec *j);   /* strict: when the job is done with */
+
+/* smmu.c: the IOMMU window (X4), fault handling (X5) and its self-test. Direction bits for map: */
+#define QCEL_DMA_R 1u
+#define QCEL_DMA_W 2u
+int qcel_smmu_start(struct qcel_server *s);        /* map rings and tables, then add the device; starts the fault thread */
+int qcel_smmu_selftest(struct qcel_server *s);     /* proves confinement before clients are accepted */
+int qcel_smmu_map(struct qcel_server *s, uint64_t bus, uint64_t len, unsigned dir);
+int qcel_smmu_unmap(struct qcel_server *s, uint64_t bus, uint64_t len);
+void qcel_smmu_counts(struct qcel_server *s, uint64_t *maps, uint64_t *unmaps, uint64_t *faults);
+
+/* jobs.c helpers for smmu.c */
+int qcel_ctx_kill_locked(struct qcel_server *s, int slot);
+void qcel_fail_all(struct qcel_server *s);
+void qcel_ctx_set_pid(struct qcel_server *s, int slot, pid_t pid);
 
 size_t qcel_simnpu_priv_size(void);
 void qcel_simnpu_state(struct qcel_dev *d, char *buf, size_t n);

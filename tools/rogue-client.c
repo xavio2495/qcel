@@ -4,8 +4,14 @@
  *   refusals  names another context's buffer, asks for an oversized job and sends a truncated payload.
  *             Each must be refused with its own error and leave the server serving.
  *   dma       (test hooks only) has the device attempt a write into another context's buffer while the
- *             rogue's job is in flight. With confinement the write is blocked, the victim's buffer is
+ *             rogue's job is in flight. With confine = strict the write is blocked, the victim's buffer is
  *             intact and the rogue's context is killed; exit 0 means exactly that.
+ *   dma open  the same attempt under confine = open-contexts: the victim's buffer is inside the window, so the
+ *             device reaches it and nothing is killed. Exit 0 means exactly that: the documented limit of one
+ *             requester ID per device, shown rather than hidden.
+ *   escape N  (test hooks only) N times: the device writes to memory no client imported. The write must be
+ *             blocked and reported, the rogue's context killed, an honest client's jobs before and after
+ *             must complete, and its completion count must keep rising.
  */
 #include <inttypes.h>
 #include <sys/uio.h>
@@ -59,7 +65,7 @@ static int refusals(int rogue, int victim)
 }
 
 #ifdef QCEL_TEST_HOOKS
-static int dma(int rogue, int victim)
+static int dma(int rogue, int victim, int open)
 {
     struct qbuf theirs, in, out;
     qcel_submit_t r;
@@ -77,11 +83,71 @@ static int dma(int rogue, int victim)
     if (qcel_submit(rogue, &r) || wait_bounded(rogue, r.job_id, &w)) return 2;
     for (i = 0; i < 64; i++) damaged += (uint8_t)theirs.mem[i] != 0xAB;
     printf("ROGUE info: rogue job status %u, victim bytes changed %u of 64\n", w.status, damaged);
-    report("victim-buffer-intact", damaged == 0, "");
     relu_req(&r, &in, &out, 64);
     rc = qcel_submit(rogue, &r);
+    if (open) {
+        /* inside the window the device may write anywhere in it: this is what open-contexts means */
+        report("open-contexts-device-reached-victim", damaged == 64, "");
+        report("open-contexts-nothing-killed", rc == 0 && w.status == QCEL_E_OK, "");
+        if (rc == 0) { qcel_wait_t w2; (void)wait_bounded(rogue, r.job_id, &w2); }
+        return failures != 0;
+    }
+    report("victim-buffer-intact", damaged == 0, "");
     report("rogue-context-killed", rc == ECANCELED || w.status == QCEL_E_CTX_KILLED || w.status == QCEL_E_DMA, "");
     report("rogue-context-refused-further-work", rc == ECANCELED, "");
+    return failures != 0;
+}
+
+/* H3: a hostile device write outside every client's mapping, repeated. */
+static int escape(int reps)
+{
+    int rep, i;
+    for (rep = 0; rep < reps; rep++) {
+        int rogue, honest, rc, ok;
+        struct qbuf h_in, h_out, r_in, r_out;
+        qcel_submit_t r;
+        qcel_wait_t w;
+        qcel_stats_t before, after;
+        off64_t pa;
+        size_t contig;
+        uint8_t *page;
+        unsigned changed = 0;
+        char msg[96];
+
+        if (qcel_open("/dev/qcel/0", &rogue) || qcel_open("/dev/qcel/0", &honest)) { printf("ROGUE setup: FAIL open\n"); return 2; }
+        if (qbuf_new(honest, &h_in, 4096) || qbuf_new(honest, &h_out, 4096) || qbuf_new(rogue, &r_in, 4096) || qbuf_new(rogue, &r_out, 4096)) return 2;
+        page = mmap(NULL, 4096, PROT_READ | PROT_WRITE | PROT_NOCACHE, MAP_PHYS | MAP_ANON | MAP_PRIVATE, NOFD, 0);
+        if (page == MAP_FAILED || mem_offset64(page, NOFD, 4096, &pa, &contig) != 0) return 2;
+        memset(page, 0xAB, 4096);
+        if (qcel_stats(honest, &before)) return 2;
+
+        snprintf(msg, sizeof msg, "(round %d)", rep + 1);
+        ok = run_relu(honest, &h_in, &h_out, &i) == QCEL_E_OK && i;
+        report("honest-job-before", ok, msg);
+        if (qcel_test(rogue, QCEL_TEST_DMA_OOB, (uint64_t)pa)) return 2;
+        relu_req(&r, &r_in, &r_out, 64);
+        if (qcel_submit(rogue, &r) || wait_bounded(rogue, r.job_id, &w)) return 2;
+        for (i = 0; i < 4096; i++) changed += page[i] != 0xAB;
+        report("stray-write-blocked", changed == 0, msg);
+        memset(&after, 0, sizeof after);
+        /* the kill follows the fault report; wait for it by counting, never by time */
+        for (i = 0; i < 2000; i++) {
+            if (qcel_stats(honest, &after) == 0 && after.kills > before.kills) break;
+            sched_yield();
+            usleep(1000);
+        }
+        report("rogue-context-killed", after.kills == before.kills + 1, msg);
+        relu_req(&r, &r_in, &r_out, 64);
+        rc = qcel_submit(rogue, &r);
+        report("rogue-refused-further-work", rc == ECANCELED, msg);
+        ok = run_relu(honest, &h_in, &h_out, &i) == QCEL_E_OK && i;
+        report("honest-job-after", ok, msg);
+        ok = qcel_stats(honest, &after) == 0 && after.jobs_done >= before.jobs_done + 2;
+        report("honest-counter-rises", ok, msg);
+        munmap(page, 4096);
+        close(rogue); close(honest);
+        if (failures) return 1;
+    }
     return failures != 0;
 }
 #endif
@@ -91,12 +157,13 @@ int main(int argc, char **argv)
     int rogue, victim;
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (argc < 2 || qcel_open("/dev/qcel/0", &rogue) || qcel_open("/dev/qcel/0", &victim)) {
-        fprintf(stderr, "usage: rogue-client refusals|dma\n");
+        fprintf(stderr, "usage: rogue-client refusals|dma [open]|escape [N]\n");
         return 2;
     }
     if (!strcmp(argv[1], "refusals")) return refusals(rogue, victim);
 #ifdef QCEL_TEST_HOOKS
-    if (!strcmp(argv[1], "dma")) return dma(rogue, victim);
+    if (!strcmp(argv[1], "dma")) return dma(rogue, victim, argc > 2 && !strcmp(argv[2], "open"));
+    if (!strcmp(argv[1], "escape")) return escape(argc > 2 ? atoi(argv[2]) : 20);
 #endif
     fprintf(stderr, "rogue-client: unknown mode\n");
     return 2;

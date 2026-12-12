@@ -11,7 +11,7 @@ set -uo pipefail
 . "$HOME/projects/qnx/env.sh"
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+trap '[ -n "${KEEP_WORK:-}" ] && cp -r "$work" "$KEEP_WORK"; rm -rf "$work"' EXIT
 export QEMU_BIN=${QEMU_SIMNPU:-$HOME/projects/qnx/bin/qemu-system-x86_64-simnpu} QEMU_EXTRA="-device simnpu"
 ECAM=0xb0000000   # QEMU q35 MCFG base (read from the ACPI MCFG table)
 

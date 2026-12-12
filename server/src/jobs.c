@@ -18,9 +18,6 @@ static struct qcel_ctxrec *ctx_of(struct qcel_server *s, int slot)
     return (slot >= 0 && slot < QCEL_MAX_CTX && s->ctx[slot].used) ? &s->ctx[slot] : NULL;
 }
 
-int qcel_hook_map(struct qcel_server *s, const struct qcel_sbuf *b) { (void)s; (void)b; return 0; }
-void qcel_hook_unmap(struct qcel_server *s, const struct qcel_sbuf *b) { (void)s; (void)b; }
-
 /* The dispatcher runs at the highest priority waiting in the queue, so a high-priority job is not
    delayed by middle-priority work while it waits to be fed to the device. */
 static void retune(struct qcel_server *s)
@@ -430,6 +427,15 @@ static void feed(struct qcel_server *s)
         sg_build(&s->sbuf[bs], j->off[i], j->len[i], tab);
         d.sg[i] = s->sg.bus + (uint64_t)((size_t)slot * QCEL_SG_SLOT_BYTES + (size_t)i * QCEL_SG_ENTRIES * 16);
     }
+    if (qcel_hook_job_map(s, j) != 0) { /* the window could not be opened for this job: it never reaches the device */
+        j->state = J_RUNNING;
+        s->ctx[j->ctx_slot].running++;
+        j->sg_slot = 0xff;
+        {   struct qcel_cqe c = { 0, QCEL_E_DMA, 0, 0 };
+            qcel_complete_job(s, j, &c, j->submit_cycles);
+        }
+        return;
+    }
     if (qcel_dev_submit(&s->dev, (uint32_t)(j - s->jobs) + 1u, &d, &devid) != QCEL_OK) {
         /* the device refused it: report the failure through the normal completion path */
         j->state = J_RUNNING;
@@ -466,9 +472,12 @@ void qcel_complete_job(struct qcel_server *s, struct qcel_jobrec *j, const struc
     int slot = j->ctx_slot;
 
     if (j->sg_slot != 0xff) s->sg_busy &= ~((uint64_t)1 << j->sg_slot);
+    qcel_hook_job_unmap(s, j); /* strict: close the window before the buffers can be released */
+    if (cqe->status == QCEL_E_DMA) s->last_dma_ctx_id = c->id;
     job_unref(s, j);
     if (c->running) c->running--;
-    j->status = (j->killed || c->killed) ? QCEL_E_CTX_KILLED : cqe->status;
+    /* a killed context's job reports it, unless the device itself named the DMA error that got it killed */
+    j->status = ((j->killed || c->killed) && cqe->status != QCEL_E_DMA) ? QCEL_E_CTX_KILLED : cqe->status;
     j->cycles = cqe->cycles;
     j->done_seq = ++s->done_seq;
     j->wait_cycles = now >= j->submit_cycles ? now - j->submit_cycles : 0;
@@ -531,14 +540,12 @@ static void finish_off_device(struct qcel_server *s, struct qcel_jobrec *j, uint
     qcel_complete_job(s, j, &c, now);
 }
 
-int qcel_ctx_kill(struct qcel_server *s, int slot)
+int qcel_ctx_kill_locked(struct qcel_server *s, int slot)
 {
     struct qcel_ctxrec *c;
     unsigned i;
-    int rc = 0;
-    pthread_mutex_lock(&s->lock);
     c = ctx_of(s, slot);
-    if (!c || c->closing || c->killed) { rc = ESRCH; goto out; }
+    if (!c || c->closing || c->killed) return ESRCH;
     c->killed = 1;
     s->kills++;
     for (i = 0; i < QCEL_MAX_JOBS; i++) {
@@ -552,9 +559,23 @@ int qcel_ctx_kill(struct qcel_server *s, int slot)
     }
     retune(s);
     qcel_log(SLOG2_WARNING, "context %llu killed", (unsigned long long)c->id);
-out:
+    return 0;
+}
+
+int qcel_ctx_kill(struct qcel_server *s, int slot)
+{
+    int rc;
+    pthread_mutex_lock(&s->lock);
+    rc = qcel_ctx_kill_locked(s, slot);
     pthread_mutex_unlock(&s->lock);
     return rc;
+}
+
+void qcel_ctx_set_pid(struct qcel_server *s, int slot, pid_t pid)
+{
+    pthread_mutex_lock(&s->lock);
+    if (ctx_of(s, slot)) s->ctx[slot].pid = pid;
+    pthread_mutex_unlock(&s->lock);
 }
 
 void qcel_stats_fill(struct qcel_server *s, qcel_stats_t *out)
@@ -606,7 +627,7 @@ int qcel_test_hook(struct qcel_server *s, int slot, uint32_t kind, uint64_t arg)
 #define WD_MARGIN 4u           /* in-flight work may take this many times its estimate (device cycles) */
 
 /* Resets the device and fails everything on it. Lock held. */
-static void fail_all(struct qcel_server *s)
+void qcel_fail_all(struct qcel_server *s)
 {
     struct qcel_cqe out[QCEL_MAX_INFLIGHT];
     uint32_t ctx[QCEL_MAX_INFLIGHT];
@@ -650,7 +671,7 @@ static void *watchdog(void *arg)
             if (stalled >= WD_STALL_POLLS) expired = 1;
             if (expired) {
                 qcel_log(SLOG2_ERROR, "watchdog: device made no progress within budget, resetting (%u jobs in flight)", s->dev.jobs.n);
-                fail_all(s);
+                qcel_fail_all(s);
                 stalled = 0;
             }
         }

@@ -76,9 +76,13 @@ static int bring_up(struct qcel_server *s, const char *manifest)
     if (rc) { qcel_log(SLOG2_ERROR, "ring allocation failed (%d)", rc); return rc; }
     s->dev.ring_va = s->ring.va; s->dev.ring_bus = s->ring.bus;
     s->dev.cq_va = s->cq.va; s->dev.cq_bus = s->cq.bus;
-    qcel_jobtab_init(&s->dev.jobs, s->mf.queue_depth < RING_ENTRIES ? s->mf.queue_depth : RING_ENTRIES - 1);
+    /* strict confinement opens only the running job's buffers, so the device runs one job at a time */
+    qcel_jobtab_init(&s->dev.jobs, s->mf.strict ? 1 : (s->mf.queue_depth < RING_ENTRIES ? s->mf.queue_depth : RING_ENTRIES - 1));
     rc = qcel_dma_alloc(s->mf.dma_pool, (size_t)s->dev.jobs.limit * QCEL_SG_SLOT_BYTES, s->dev.dma_mask_bits, &s->sg);
     if (rc) { qcel_log(SLOG2_ERROR, "scatter-gather memory allocation failed (%d)", rc); return rc; }
+    /* the window goes up before anything can start the device (see smmu.c) */
+    rc = qcel_smmu_start(s);
+    if (rc) { qcel_log(SLOG2_ERROR, "IOMMU window failed (%d): refusing to start; set confine = \"none\" to run unconfined", rc); return rc; }
     rc = qcel_jobs_init(s);
     if (rc) { qcel_log(SLOG2_ERROR, "dispatcher start failed (%d)", rc); return rc; }
     rc = s->dev.ops->init_rings(&s->dev);
@@ -89,7 +93,7 @@ static int bring_up(struct qcel_server *s, const char *manifest)
     s->blocking_cycles = b;
     qcel_log(SLOG2_INFO, "start: ring %u entries, queue depth %u, max job %llu cycles, blocking term %llu cycles, confine %s",
              RING_ENTRIES, s->dev.jobs.limit, (unsigned long long)s->mf.max_job_cycles,
-             (unsigned long long)b, s->mf.strict ? "strict" : "open-contexts");
+             (unsigned long long)b, s->mf.confine_none ? "none" : s->mf.strict ? "strict" : "open-contexts");
     qcel_log(SLOG2_INFO, "start: cost macs/cycle %u dma bytes/cycle %u overhead %u sram %u refetch %u; limits tensor %llu dim %u macs %llu",
              s->dev.cost.macs_per_cycle, s->dev.cost.dma_bytes_per_cycle, s->dev.cost.job_overhead,
              s->dev.cost.sram_bytes, s->dev.cost.refetch_factor, (unsigned long long)s->dev.cost.max_tensor_bytes,
@@ -121,6 +125,7 @@ static int selftest(struct qcel_server *s, unsigned n)
     rc = qcel_dma_alloc(s->mf.dma_pool, 4096, s->dev.dma_mask_bits, &data);
     if (!rc) rc = qcel_dma_alloc(s->mf.dma_pool, 4096, s->dev.dma_mask_bits, &sg);
     if (rc) return rc;
+    if (qcel_smmu_map(s, data.bus, 4096, QCEL_DMA_R | QCEL_DMA_W) || qcel_smmu_map(s, sg.bus, 4096, QCEL_DMA_R)) return -EIO;
     /* sg table 0 (in) and 1 (out): one entry each covering 64 bytes of data */
     e = sg.va;
     for (unsigned t = 0; t < 2; t++) {
@@ -174,6 +179,8 @@ int main(int argc, char **argv)
     if (rc) return 1;
     rc = start_irqs(&S);
     if (rc) { qcel_log(SLOG2_ERROR, "irq start failed (%d)", rc); return 1; }
+    rc = qcel_smmu_selftest(&S);
+    if (rc) { qcel_log(SLOG2_ERROR, "confinement self-test failed (%d): refusing to accept clients", rc); return 1; }
     if (selftest_jobs) return selftest(&S, selftest_jobs);
     rc = qcel_resmgr_run(&S, S.mf.path);
     qcel_log(SLOG2_ERROR, "resmgr stopped (%d)", rc);

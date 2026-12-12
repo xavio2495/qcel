@@ -26,9 +26,10 @@ static struct qcel_server *srv;
 static iofunc_ocb_t *ocb_calloc(resmgr_context_t *ctp, iofunc_attr_t *attr)
 {
     qcel_ocb *o = calloc(1, sizeof *o);
-    (void)ctp; (void)attr;
+    (void)attr;
     if (!o) return NULL;
     if (qcel_ctx_open(srv, &o->slot) != 0) { free(o); return NULL; }
+    qcel_ctx_set_pid(srv, o->slot, ctp->info.pid);
     return &o->base;
 }
 

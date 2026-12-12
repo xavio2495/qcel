@@ -40,9 +40,15 @@ int main(void)
     snprintf(msg, sizeof msg, "status %d", st);
     report("QCEL_E_BUDGET", st == QCEL_E_BUDGET, msg);
 
-    st = forced(fd, QCEL_TEST_DMA_OOB, 0x7000000000ull, &in, &out); /* far beyond RAM */
-    snprintf(msg, sizeof msg, "status %d", st);
-    report("QCEL_E_DMA", st == QCEL_E_DMA, msg);
+    {   /* a context whose job makes the device DMA out of bounds is killed by the confinement layer, so this
+           step has a context of its own and the others carry on */
+        int dfd;
+        struct qbuf din, dout;
+        if (qcel_open("/dev/qcel/0", &dfd) || qbuf_new(dfd, &din, 4096) || qbuf_new(dfd, &dout, 4096)) { printf("A3 setup: FAIL\n"); return 2; }
+        st = forced(dfd, QCEL_TEST_DMA_OOB, 0x7000000000ull, &din, &dout); /* far beyond RAM */
+        snprintf(msg, sizeof msg, "status %d", st);
+        report("QCEL_E_DMA", st == QCEL_E_DMA, msg);
+    }
 
     st = forced(fd, QCEL_TEST_HANG, 0, &in, &out);
     snprintf(msg, sizeof msg, "status %d", st);
