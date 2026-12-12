@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# On-target regression suite (T3): builds the guest image with every target test and the server,
+# boots it once on QEMU q35 + intel-iommu with both the edu and simnpu devices, and runs each check.
+# Needs the QNX SDP (so it is never part of public CI) and a simnpu-enabled QEMU.
+#   ci/target.sh                 run everything
+#   QEMU_SIMNPU=/path ci/target.sh
+# Wrap it: heavy <who> target-suite -- ci/target.sh
+# Prints one "TARGET <check>: PASS|FAIL" line per check and exits 0 only if all pass.
+set -uo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+export QNX_VM_DIR=${QNX_VM_DIR:-$HOME/projects/qnx/vm/qcel-target}
+export QEMU_BIN=${QEMU_SIMNPU:-$HOME/projects/qnx/bin/qemu-system-x86_64-simnpu}
+export QEMU_EXTRA="-device simnpu"
+[ -x "$QEMU_BIN" ] || { echo "TARGET setup: FAIL no simnpu QEMU at $QEMU_BIN"; exit 2; }
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+
+"$root/image/m0/build.sh" >"$log" 2>&1 || { echo "TARGET image-build: FAIL"; tail -20 "$log"; exit 2; }
+
+# Each check is a shell command on the guest whose exit status decides PASS or FAIL. Tests that
+# need the server start it first; the server is stopped between groups so checks stay independent.
+checks=(
+  "k0-smmu-confinement|/proc/boot/k0_smmu_edu"
+  "k1-msi-delivery|/proc/boot/k1_msi_edu"
+  "k2-held-spawn-confinement|/proc/boot/k2_confine_edu"
+  "m2-selftest-10000|/proc/boot/qcel-server --selftest 10000 | grep -q '^SELFTEST PASS'"
+  "m2-devctl|/proc/boot/qcel-server & sleep 2; /proc/boot/m2_devctl; rc=\$?; slay -f qcel-server; exit \$rc"
+)
+cmds=()
+for c in "${checks[@]}"; do
+  name=${c%%|*}; cmd=${c#*|}
+  # A subshell per check, so a failing check cannot take the console session down with it.
+  cmds+=("( $cmd ) >/dev/null 2>&1; echo \"TARGET $name: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"")
+done
+
+out=$("$root/image/m0/session.sh" "${cmds[@]}" 2>&1)
+status=$?
+printf '%s\n' "$out" | grep -E '^TARGET '
+fails=$(printf '%s\n' "$out" | grep -c '^TARGET .*: FAIL')
+total=$(printf '%s\n' "$out" | grep -c '^TARGET ')
+if [ "$status" -eq 2 ] || [ "$total" -ne "${#checks[@]}" ]; then
+  echo "TARGET harness: FAIL (ran $total of ${#checks[@]} checks)"; exit 2
+fi
+echo "TARGET result: $([ "$fails" -eq 0 ] && echo PASS || echo FAIL) ($fails of $total failed)"
+[ "$fails" -eq 0 ]
