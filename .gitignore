@@ -1,0 +1,18 @@
+# Project notes and docs stay local (repo rule: only README.md is committed, at the end)
+CLAUDE.md
+claude-docs
+*.md
+!README.md
+
+# QDL: never commit SDP material, images or qcc-built binaries
+*.ifs
+*.img
+*.qcow2
+*.so
+*.a
+*.o
+o/
+o-*/
+build/
+*.sdp
+qnxsdp-env.sh
