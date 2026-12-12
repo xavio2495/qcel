@@ -60,6 +60,10 @@ fi
 step "GPL boundary"
 if git grep -nIE 'GNU General Public License|SPDX-License-Identifier: *GPL' -- . ':!ci/check.sh' ':!LICENSE'; then bad "GPL text in qcel"; fi
 
+# libFuzzer artefacts must become named corpus seeds, never be committed raw.
+step "no raw fuzzer artefacts"
+if printf '%s\n' "$tracked" | grep -E '(^|/)(crash|leak|timeout|oom|slow-unit)-[0-9a-f]+$'; then bad "raw fuzzer artefact tracked"; fi
+
 # No documentation files except README.md are committed (repository rule).
 step "no .md except README.md"
 if printf '%s\n' "$tracked" | grep -E '\.md$' | grep -vx 'README.md'; then bad ".md file tracked"; fi
