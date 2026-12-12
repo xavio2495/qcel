@@ -1,12 +1,12 @@
 CC = gcc
 CFLAGS = -std=c99 -Wall -Wextra -Werror -O2
-CORE = $(wildcard core/*.c)
+CORE = $(wildcard core/*.c confine/*.c)
 TESTS = $(patsubst tests/host/%.c,build/%,$(wildcard tests/host/test_*.c))
 
 test: $(TESTS)
 	@for t in $(TESTS); do $$t || exit 1; done
 
-build/%: tests/host/%.c $(CORE) $(wildcard core/*.h)
+build/%: tests/host/%.c $(CORE) $(wildcard core/*.h confine/*.h)
 	@mkdir -p build
 	$(CC) $(CFLAGS) -o $@ $< $(CORE)
 
@@ -24,7 +24,7 @@ fuzz-smoke:
 	  $$b -runs=$(FUZZ_RUNS) -seed=1 || exit 1; done
 
 cppcheck:
-	cppcheck --error-exitcode=1 --enable=warning,portability --std=c99 core tests/host
+	cppcheck --error-exitcode=1 --enable=warning,portability --std=c99 core confine tests/host
 
 clean:
 	rm -rf build
