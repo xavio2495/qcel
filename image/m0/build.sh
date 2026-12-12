@@ -28,7 +28,7 @@ done
 # Tools (qcel-ctl and friends), same flags
 for src in "$here"/../../tools/*.c; do
   [ -e "$src" ] || continue
-  case "$src" in */qcel-tune.c|*/qcel-sign.c) continue;; esac   # built below, from several sources
+  case "$src" in */qcel-tune.c|*/qcel-sign.c|*/qcel-casefile.c) continue;; esac   # built below, from several sources
   bin="$vm/bin/$(basename "$src" .c)"
   qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -DQCEL_TEST_HOOKS -o "$bin" "$src"
   echo "[perms=0755] $(basename "$bin")=$bin" >> "$vm/local/snippets/ifs_files.custom.tests"
