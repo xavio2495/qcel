@@ -120,6 +120,13 @@ int qcel_validate_submit(const qcel_bufs *t, uint32_t ctx, const qcel_submit *s,
 
     j.op = s->op; j.in_len = s->in.len; j.wt_len = s->wt.len; j.out_len = s->out.len;
     for (i = 0; i < 6; i++) j.d[i] = s->d[i];
+    if (p->max_tensor_bytes && (j.in_len > p->max_tensor_bytes || j.wt_len > p->max_tensor_bytes ||
+                                j.out_len > p->max_tensor_bytes)) return QCEL_E_2BIG;
+    if (p->max_dim) for (i = 0; i < 6; i++) if (j.d[i] > p->max_dim) return QCEL_E_DIMS;
+    if (p->max_macs) {
+        uint64_t macs = qcel_job_macs(&j);
+        if (macs == QCEL_CYCLES_INVALID || macs > p->max_macs) return QCEL_E_2BIG;
+    }
     est = qcel_estimate_cycles(p, &j);
     if (est == QCEL_CYCLES_INVALID || est > max_job_cycles) return QCEL_E_2BIG;
     *est_out = est;

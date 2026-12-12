@@ -28,7 +28,7 @@ static int owned_and_inside(const qcel_bufs *t, uint32_t ctx, const qcel_ref *r)
 int main(void)
 {
     qcel_bufs t;
-    qcel_cost_params p = { 4, 8, 100, 1000, 2 };
+    qcel_cost_params p = { 4, 8, 100, 1000, 2, 0, 0, 0 };
     qcel_submit s = { QCEL_OP_GEMM, { 1, 0, 24 }, { 2, 0, 30 }, { 3, 0, 20 }, { 4, 5, 6, 0, 0, 0 } };
     uint64_t est = 7;
     unsigned n, ok = 0, bad = 0;
@@ -58,6 +58,17 @@ int main(void)
     CHECK(qcel_bufs_remove(&t, 1, 11) == QCEL_E_PERM);
     CHECK(qcel_bufs_remove(&t, 1, 10) == 0);
     s.op = QCEL_OP_GEMM; CHECK(qcel_validate_submit(&t, 10, &s, &p, CAP, &est) == QCEL_E_PERM);
+    /* device limits: 0 = unknown = unchecked */
+    {
+        qcel_cost_params q = p;
+        s.in.buf_id = 2;
+        q.max_tensor_bytes = 23; CHECK(qcel_validate_submit(&t, 10, &s, &q, CAP, &est) == QCEL_E_2BIG);
+        q.max_tensor_bytes = 30; CHECK(qcel_validate_submit(&t, 10, &s, &q, CAP, &est) == QCEL_OK);
+        q = p; q.max_dim = 5; CHECK(qcel_validate_submit(&t, 10, &s, &q, CAP, &est) == QCEL_E_DIMS);
+        q.max_dim = 6; CHECK(qcel_validate_submit(&t, 10, &s, &q, CAP, &est) == QCEL_OK);
+        q = p; q.max_macs = 119; CHECK(qcel_validate_submit(&t, 10, &s, &q, CAP, &est) == QCEL_E_2BIG);
+        q.max_macs = 120; CHECK(qcel_validate_submit(&t, 10, &s, &q, CAP, &est) == QCEL_OK);
+    }
     /* unused GEMM dims must be zero */
     s.in.buf_id = 2; s.d[3] = 1; CHECK(qcel_validate_submit(&t, 10, &s, &p, CAP, &est) == QCEL_E_DIMS);
     s.d[3] = 0;

@@ -6,7 +6,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     qcel_bufs t;
     qcel_submit s;
-    qcel_cost_params p = { 4, 8, 100, 1000, 2 };
+    qcel_cost_params p = { 4, 8, 100, 1000, 2, 0, 0, 0 };
     uint32_t ctx;
     uint64_t est, cap;
     size_t off;
