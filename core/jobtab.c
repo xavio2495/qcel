@@ -21,7 +21,7 @@ static int live(const qcel_jobtab *t, uint32_t id)
 int qcel_jobtab_add(qcel_jobtab *t, uint32_t ctx, uint32_t *job_id)
 {
     unsigned i;
-    if (!t || !job_id) return QCEL_E_INVAL;
+    if (!t || !job_id || ctx == 0) return QCEL_E_INVAL;
     if (t->n >= t->limit) return QCEL_E_NOSPC;
     while (t->next_id == 0 || live(t, t->next_id) >= 0) t->next_id++; /* at most 64 live, so this ends */
     for (i = 0; i < QCEL_MAX_INFLIGHT; i++) {

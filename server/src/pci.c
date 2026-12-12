@@ -16,7 +16,7 @@ static int fail(const char *what, int err)
     return err ? -err : -EIO;
 }
 
-int qcel_pci_open(struct qcel_hw *hw, uint16_t vid, uint16_t did, unsigned idx, unsigned want_vectors)
+int qcel_pci_open(struct qcel_hw *hw, pci_bdf_t bdf, uint16_t vid, uint16_t did, unsigned idx, unsigned want_vectors)
 {
     pci_err_t perr;
     pci_ba_t ba[6];
@@ -28,8 +28,13 @@ int qcel_pci_open(struct qcel_hw *hw, uint16_t vid, uint16_t did, unsigned idx, 
     void *m;
 
     memset(hw, 0, sizeof *hw);
-    hw->bdf = pci_device_find(idx, vid, did, PCI_CCODE_ANY);
+    hw->bdf = bdf != PCI_BDF_NONE ? bdf : pci_device_find(idx, vid, did, PCI_CCODE_ANY);
     if (hw->bdf == PCI_BDF_NONE) return fail("device not found", ENODEV);
+    {   /* whichever way it was named, it must be the device this server has a plug-in for */
+        pci_vid_t v = 0; pci_did_t d = 0;
+        if (pci_device_read_vid(hw->bdf, &v) != PCI_ERR_OK || pci_device_read_did(hw->bdf, &d) != PCI_ERR_OK ||
+            v != vid || d != did) return fail("device is not the expected model", ENODEV);
+    }
     hw->hdl = pci_device_attach(hw->bdf, pci_attachFlags_EXCLUSIVE_OWNER, &perr);
     if (!hw->hdl) return fail("attach", (int)perr);
 

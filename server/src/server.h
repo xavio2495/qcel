@@ -4,7 +4,58 @@
 #include <pthread.h>
 #include "hw.h"
 #include "plugin.h"
+#include <sys/neutrino.h>
+#include <sys/siginfo.h>
 #include "../../confine/manifest.h"
+#include "../../core/queue.h"
+#include "../../core/validator.h"
+
+#define QCEL_MAX_CTX 16
+#define QCEL_MAX_JOBS 128
+#define QCEL_CTX_MAX_JOBS 32
+#define QCEL_CTX_MAX_BUFS 16
+#define QCEL_BUF_MAX_BYTES (4u << 20)
+#define QCEL_PAGE 4096u
+#define QCEL_MAX_EXT 1100        /* extents per imported buffer */
+#define QCEL_SG_ENTRIES 512      /* scatter-gather entries per operand table */
+#define QCEL_SELFTEST_CTX 0xffffffffu
+
+struct qcel_ext { uint64_t bus; uint32_t len; };
+
+/* An imported client buffer: the mapping and the physical extents that back it. */
+struct qcel_sbuf {
+    void *va;
+    size_t len;
+    unsigned n_ext, refs;      /* refs: queued or running jobs naming it */
+    int ctx_slot;
+    struct qcel_ext ext[QCEL_MAX_EXT];
+};
+
+/* One per open() of /dev/qcel/N. */
+struct qcel_ctxrec {
+    uint8_t used, closing, has_event;
+    uint32_t id;
+    unsigned nbufs, njobs, running;
+    struct sigevent ev;
+    rcvid_t ev_rcvid;
+};
+
+enum { J_FREE, J_QUEUED, J_RUNNING, J_DONE };
+
+struct qcel_jobrec {
+    qcel_qnode node;           /* first, so a queue node casts back to its job */
+    uint8_t state, orphan, sg_slot, prio;
+    int ctx_slot;
+    uint64_t id;               /* client-visible, never reused */
+    uint16_t op;
+    uint32_t buf[3], len[3];
+    uint64_t off[3];
+    uint32_t dims[6];
+    uint64_t est, submit_cycles, cycles, wait_cycles;
+    uint16_t status;
+    int has_waiter;
+    rcvid_t waiter;
+};
 
 struct qcel_server {
     struct qcel_hw hw;
@@ -16,7 +67,40 @@ struct qcel_server {
     uint64_t blocking_cycles; /* published blocking term B */
     unsigned next_ctx;
     uint64_t completed, failed; /* completions seen, and those with a non-OK status */
+
+    qcel_bufs bufs;           /* buffer ownership, checked by the core validator */
+    struct qcel_sbuf sbuf[QCEL_MAX_BUFS]; /* indexed like bufs */
+    struct qcel_ctxrec ctx[QCEL_MAX_CTX];
+    struct qcel_jobrec jobs[QCEL_MAX_JOBS];
+    qcel_queue queue;
+    uint64_t next_job_id, imported_bytes, sg_busy;
+    uint32_t next_buf_id, next_ctx_id;
+    struct qcel_dmabuf sg;    /* scatter-gather tables, one set per in-flight slot */
+    pthread_t dispatcher;
+    pthread_cond_t kick;      /* queue or capacity changed */
 };
+
+#define QCEL_SG_SLOT_BYTES (3u * QCEL_SG_ENTRIES * 16u)
+
+/* jobs.c (QNX only). Calls take s->lock themselves unless noted. */
+int qcel_jobs_init(struct qcel_server *s);   /* starts the dispatcher thread */
+int qcel_ctx_open(struct qcel_server *s, int *slot);
+void qcel_ctx_close(struct qcel_server *s, int slot);
+int qcel_buf_import(struct qcel_server *s, int slot, uint64_t handle, uint64_t size, uint32_t flags, uint32_t *buf_id);
+int qcel_buf_release(struct qcel_server *s, int slot, uint32_t buf_id);
+int qcel_job_submit(struct qcel_server *s, int slot, int prio, const qcel_submit_t *w, uint64_t *job_id, uint64_t *est);
+/* 0 and *out filled; -1 when the reply is deferred until the job completes; else an errno */
+int qcel_job_wait(struct qcel_server *s, int slot, rcvid_t rcvid, uint64_t job_id, qcel_wait_t *out);
+int qcel_job_poll(struct qcel_server *s, int slot, uint64_t job_id, uint32_t *state);
+int qcel_job_cancel(struct qcel_server *s, int slot, uint64_t job_id);
+int qcel_ctx_set_event(struct qcel_server *s, int slot, rcvid_t rcvid, const struct sigevent *ev);
+void qcel_complete_job(struct qcel_server *s, struct qcel_jobrec *j, const struct qcel_cqe *cqe, uint64_t now);
+/* Interrupt-thread entry: drains and completes jobs. */
+void qcel_on_irq(void *arg, int vector);
+
+/* Confinement hook points (no-ops until the IOMMU work): called with the lock held. */
+int qcel_hook_map(struct qcel_server *s, const struct qcel_sbuf *b);
+void qcel_hook_unmap(struct qcel_server *s, const struct qcel_sbuf *b);
 
 size_t qcel_simnpu_priv_size(void);
 void qcel_simnpu_state(struct qcel_dev *d, char *buf, size_t n);

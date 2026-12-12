@@ -37,6 +37,8 @@ typedef struct {
     uint8_t n_bars;
     uint8_t irq_first, irq_count; /* msi:A-B gives first A, count B-A+1 */
     char path[QCEL_MF_PATH_LEN];
+    uint16_t mode;            /* permission bits of the device node, default 0660 */
+    uint32_t gid;             /* group of the device node, default 0 */
 
     char dma_pool[QCEL_MF_PATH_LEN];
     uint64_t dma_window;      /* bytes */

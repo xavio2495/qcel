@@ -14,33 +14,11 @@
 
 static const char default_manifest[] =
     "[device]\npci = \"1234:11f0\"\nbars = [0]\nirq = \"msi:0-2\"\npath = \"/dev/qcel/0\"\n"
-    "[dma]\npool = \"/memory/below4G/ram/below1G\"\nwindow = \"4M\"\nconfine = \"open-contexts\"\n"
+    "[dma]\npool = \"/memory/below4G\"\nwindow = \"4M\"\nconfine = \"open-contexts\"\n"
     "[accel]\nmax_job_cycles = 2_000_000\nqueue_depth = 4\nist_priority = 200\n"
     "[security]\nsecpol_type = \"qcel_drv_t\"\n";
 
 static struct qcel_server S;
-
-/* Runs on the interrupt threads: pull verified completions, wake waiters. */
-static void on_irq(void *arg, int vector)
-{
-    struct qcel_server *s = arg;
-    struct qcel_cqe out[QCEL_MAX_INFLIGHT];
-    uint32_t ctx[QCEL_MAX_INFLIGHT];
-    unsigned faults_before;
-    int n, i;
-
-    pthread_mutex_lock(&s->lock);
-    faults_before = s->dev.faults;
-    n = qcel_dev_drain(&s->dev, out, ctx);
-    for (i = 0; i < n; i++) {
-        s->completed++;
-        if (out[i].status != QCEL_E_OK) s->failed++;
-    }
-    if (s->dev.faults != faults_before)
-        qcel_log(SLOG2_ERROR, "device fault on vector %d: device reset, %d jobs completed with an error status", vector, n);
-    pthread_cond_broadcast(&s->done);
-    pthread_mutex_unlock(&s->lock);
-}
 
 static int load_manifest(const char *path, qcel_manifest *m)
 {
@@ -63,7 +41,8 @@ static int load_manifest(const char *path, qcel_manifest *m)
 
 static int bring_up(struct qcel_server *s, const char *manifest)
 {
-    unsigned vid, did;
+    unsigned vid, did, bus, dev, fn, dom;
+    pci_bdf_t bdf = PCI_BDF_NONE;
     uint64_t b;
     int rc;
 
@@ -73,11 +52,16 @@ static int bring_up(struct qcel_server *s, const char *manifest)
     rc = load_manifest(manifest, &s->mf);
     if (rc) return rc;
     if (!s->mf.has_accel) { qcel_log(SLOG2_ERROR, "manifest has no accel section"); return -EINVAL; }
-    if (strlen(s->mf.pci) != 9 || sscanf(s->mf.pci, "%4x:%4x", &vid, &did) != 2) {
-        qcel_log(SLOG2_ERROR, "manifest: only vendor:device selectors are supported");
+    if (strlen(s->mf.pci) == 9 && sscanf(s->mf.pci, "%4x:%4x", &vid, &did) == 2) {
+        qcel_log(SLOG2_INFO, "pci: selector %s picks the first matching instance only", s->mf.pci);
+    } else if (sscanf(s->mf.pci, "%4x:%2x:%2x.%1x", &dom, &bus, &dev, &fn) == 4 && dom == 0) {
+        bdf = PCI_BDF(bus, dev, fn);
+        vid = SIMNPU_VID; did = SIMNPU_DID; /* checked against the device below */
+    } else {
+        qcel_log(SLOG2_ERROR, "manifest: pci selector %s is not supported (segment 0 only)", s->mf.pci);
         return -EINVAL;
     }
-    rc = qcel_pci_open(&s->hw, (uint16_t)vid, (uint16_t)did, 0, 4);
+    rc = qcel_pci_open(&s->hw, bdf, (uint16_t)vid, (uint16_t)did, 0, 4);
     if (rc) return rc;
     s->dev.ops = &qcel_simnpu_ops;
     s->dev.priv = calloc(1, qcel_simnpu_priv_size());
@@ -87,12 +71,16 @@ static int bring_up(struct qcel_server *s, const char *manifest)
     rc = s->dev.ops->probe(&s->dev);
     if (rc) { qcel_log(SLOG2_ERROR, "probe failed (%d)", rc); return rc; }
 
-    rc = qcel_dma_alloc(s->mf.dma_pool, RING_ENTRIES * 64u, &s->ring);
-    if (!rc) rc = qcel_dma_alloc(s->mf.dma_pool, RING_ENTRIES * 16u, &s->cq);
+    rc = qcel_dma_alloc(s->mf.dma_pool, RING_ENTRIES * 64u, s->dev.dma_mask_bits, &s->ring);
+    if (!rc) rc = qcel_dma_alloc(s->mf.dma_pool, RING_ENTRIES * 16u, s->dev.dma_mask_bits, &s->cq);
     if (rc) { qcel_log(SLOG2_ERROR, "ring allocation failed (%d)", rc); return rc; }
     s->dev.ring_va = s->ring.va; s->dev.ring_bus = s->ring.bus;
     s->dev.cq_va = s->cq.va; s->dev.cq_bus = s->cq.bus;
     qcel_jobtab_init(&s->dev.jobs, s->mf.queue_depth < RING_ENTRIES ? s->mf.queue_depth : RING_ENTRIES - 1);
+    rc = qcel_dma_alloc(s->mf.dma_pool, (size_t)s->dev.jobs.limit * QCEL_SG_SLOT_BYTES, s->dev.dma_mask_bits, &s->sg);
+    if (rc) { qcel_log(SLOG2_ERROR, "scatter-gather memory allocation failed (%d)", rc); return rc; }
+    rc = qcel_jobs_init(s);
+    if (rc) { qcel_log(SLOG2_ERROR, "dispatcher start failed (%d)", rc); return rc; }
     rc = s->dev.ops->init_rings(&s->dev);
     if (rc) { qcel_log(SLOG2_ERROR, "init_rings failed (%d)", rc); return rc; }
 
@@ -114,7 +102,7 @@ static int start_irqs(struct qcel_server *s)
 {
     int i, rc;
     for (i = 0; i < (int)s->mf.irq_count && i < s->hw.nvec; i++) {
-        rc = qcel_irq_start(s->hw.irq[s->mf.irq_first + i], i, (int)s->mf.ist_priority, on_irq, s);
+        rc = qcel_irq_start(s->hw.irq[s->mf.irq_first + i], i, (int)s->mf.ist_priority, qcel_on_irq, s);
         if (rc) return rc;
     }
     return 0;
@@ -130,8 +118,8 @@ static int selftest(struct qcel_server *s, unsigned n)
     uint32_t id;
     int rc;
 
-    rc = qcel_dma_alloc(s->mf.dma_pool, 4096, &data);
-    if (!rc) rc = qcel_dma_alloc(s->mf.dma_pool, 4096, &sg);
+    rc = qcel_dma_alloc(s->mf.dma_pool, 4096, s->dev.dma_mask_bits, &data);
+    if (!rc) rc = qcel_dma_alloc(s->mf.dma_pool, 4096, s->dev.dma_mask_bits, &sg);
     if (rc) return rc;
     /* sg table 0 (in) and 1 (out): one entry each covering 64 bytes of data */
     e = sg.va;
@@ -144,7 +132,7 @@ static int selftest(struct qcel_server *s, unsigned n)
     d.sg[0] = sg.bus; d.sg[2] = sg.bus + 16; d.len[0] = 64; d.len[2] = 64;
     pthread_mutex_lock(&s->lock);
     while (s->completed < n) {
-        while (submitted < n && (rc = qcel_dev_submit(&s->dev, 1, &d, &id)) == 0) submitted++;
+        while (submitted < n && (rc = qcel_dev_submit(&s->dev, QCEL_SELFTEST_CTX, &d, &id)) == 0) submitted++;
         if (rc != 0 && rc != QCEL_E_NOSPC) { pthread_mutex_unlock(&s->lock); return -EIO; }
         {   /* bounded wait: a stalled device fails the test instead of hanging it */
             struct timespec ts;

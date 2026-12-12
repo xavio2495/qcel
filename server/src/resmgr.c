@@ -8,9 +8,17 @@
 
 #define DRIVER_MAJOR 0
 #define DRIVER_MINOR 1
+#define MSG_MAX 4096
+
+/* Every payload must fit the receive buffer together with the devctl header. */
+QCEL_STATIC_ASSERT(pl_submit, sizeof(io_devctl_t) + sizeof(qcel_submit_t) <= MSG_MAX);
+QCEL_STATIC_ASSERT(pl_import, sizeof(io_devctl_t) + sizeof(qcel_import_t) <= MSG_MAX);
+QCEL_STATIC_ASSERT(pl_caps, sizeof(io_devctl_t) + sizeof(qcel_caps_t) <= MSG_MAX);
+QCEL_STATIC_ASSERT(pl_wait, sizeof(io_devctl_t) + sizeof(qcel_wait_t) <= MSG_MAX);
+QCEL_STATIC_ASSERT(pl_event, sizeof(io_devctl_t) + sizeof(struct sigevent) <= MSG_MAX);
 
 /* One per open(): the client's context. */
-typedef struct { iofunc_ocb_t base; uint32_t ctx; } qcel_ocb;
+typedef struct { iofunc_ocb_t base; int slot; } qcel_ocb;
 
 static struct qcel_server *srv;
 
@@ -19,19 +27,26 @@ static iofunc_ocb_t *ocb_calloc(resmgr_context_t *ctp, iofunc_attr_t *attr)
     qcel_ocb *o = calloc(1, sizeof *o);
     (void)ctp; (void)attr;
     if (!o) return NULL;
-    pthread_mutex_lock(&srv->lock);
-    o->ctx = ++srv->next_ctx;
-    pthread_mutex_unlock(&srv->lock);
+    if (qcel_ctx_open(srv, &o->slot) != 0) { free(o); return NULL; }
     return &o->base;
 }
 
-static void ocb_free(iofunc_ocb_t *ocb) { free(ocb); }
+static void ocb_free(iofunc_ocb_t *ocb)
+{
+    qcel_ocb *o = (qcel_ocb *)ocb;
+    qcel_ctx_close(srv, o->slot); /* cancels queued jobs; buffers on the device are freed after they finish */
+    free(o);
+}
 
-/* Checks the declared size, the sent size and the header of a devctl payload before use. */
-static int payload_ok(const io_devctl_t *msg, size_t want, const qcel_hdr *hdr)
+/* The payload must be the size the command declares, fully present in the message actually received
+   (the client's claimed length is not trusted), and fit the receive buffer. `reads` says whether the
+   server parses it; reply-only commands need just the room. */
+static int payload_ok(const resmgr_context_t *ctp, const io_devctl_t *msg, size_t want, int reads, const qcel_hdr *hdr)
 {
     if (get_device_size(msg->i.dcmd) != want) return 0;
-    if (msg->i.nbytes < want) return 0;
+    if (sizeof(msg->i) + want > (size_t)ctp->msg_max_size || sizeof(msg->i) + want > MSG_MAX) return 0;
+    if ((size_t)msg->i.nbytes < want) return 0;
+    if (reads && (size_t)ctp->info.msglen < sizeof(msg->i) + want) return 0;
     if (hdr && (hdr->size != want || hdr->abi_major != QCEL_ABI_MAJOR)) return 0;
     return 1;
 }
@@ -43,29 +58,37 @@ static int reply(resmgr_context_t *ctp, io_devctl_t *msg, size_t n)
     return _RESMGR_PTR(ctp, &msg->o, sizeof msg->o + n);
 }
 
+static void fill_hdr(qcel_hdr *h, size_t size)
+{
+    h->abi_major = QCEL_ABI_MAJOR; h->abi_minor = QCEL_ABI_MINOR; h->size = (uint32_t)size;
+}
+
 static int do_devctl(resmgr_context_t *ctp, io_devctl_t *msg, void *vocb)
 {
     iofunc_ocb_t *ocb = vocb;
+    int slot = ((qcel_ocb *)vocb)->slot;
     int status = iofunc_devctl_default(ctp, msg, ocb);
     void *data = _DEVCTL_DATA(msg->i);
+    int rc;
     if (status != _RESMGR_DEFAULT) return status;
 
     switch (msg->i.dcmd) {
     case DCMD_QCEL_VERSION: {
         qcel_version_t v;
-        if (!payload_ok(msg, sizeof v, NULL)) return EINVAL;
+        if (!payload_ok(ctp, msg, sizeof v, 0, NULL)) return EINVAL;
         memset(&v, 0, sizeof v);
-        v.hdr.abi_major = QCEL_ABI_MAJOR; v.hdr.abi_minor = QCEL_ABI_MINOR; v.hdr.size = sizeof v;
+        fill_hdr(&v.hdr, sizeof v);
         v.driver_major = DRIVER_MAJOR; v.driver_minor = DRIVER_MINOR;
+        v.server_pid = (uint32_t)getpid();
         memcpy(data, &v, sizeof v);
         return reply(ctp, msg, sizeof v);
     }
     case DCMD_QCEL_CAPS: {
         qcel_caps_t c;
         const qcel_cost_params *p = &srv->dev.cost;
-        if (!payload_ok(msg, sizeof c, NULL)) return EINVAL;
+        if (!payload_ok(ctp, msg, sizeof c, 0, NULL)) return EINVAL;
         memset(&c, 0, sizeof c);
-        c.hdr.abi_major = QCEL_ABI_MAJOR; c.hdr.abi_minor = QCEL_ABI_MINOR; c.hdr.size = sizeof c;
+        fill_hdr(&c.hdr, sizeof c);
         c.ops = 7;
         c.queue_depth = srv->dev.jobs.limit;
         c.max_job_cycles = srv->mf.max_job_cycles;
@@ -77,8 +100,72 @@ static int do_devctl(resmgr_context_t *ctp, io_devctl_t *msg, void *vocb)
         memcpy(data, &c, sizeof c);
         return reply(ctp, msg, sizeof c);
     }
+    case DCMD_QCEL_IMPORT: {
+        qcel_import_t m;
+        if (!payload_ok(ctp, msg, sizeof m, 1, NULL)) return EINVAL;
+        memcpy(&m, data, sizeof m);
+        if (!payload_ok(ctp, msg, sizeof m, 1, &m.hdr)) return EINVAL;
+        rc = qcel_buf_import(srv, slot, m.shm_handle, m.size, m.flags, &m.buf_id);
+        if (rc) return rc;
+        memcpy(data, &m, sizeof m);
+        return reply(ctp, msg, sizeof m);
+    }
+    case DCMD_QCEL_RELEASE: {
+        qcel_release_t m;
+        if (!payload_ok(ctp, msg, sizeof m, 1, NULL)) return EINVAL;
+        memcpy(&m, data, sizeof m);
+        if (!payload_ok(ctp, msg, sizeof m, 1, &m.hdr)) return EINVAL;
+        rc = qcel_buf_release(srv, slot, m.buf_id);
+        return rc ? rc : reply(ctp, msg, 0);
+    }
+    case DCMD_QCEL_SUBMIT: {
+        qcel_submit_t m;
+        if (!payload_ok(ctp, msg, sizeof m, 1, NULL)) return EINVAL;
+        memcpy(&m, data, sizeof m);
+        if (!payload_ok(ctp, msg, sizeof m, 1, &m.hdr)) return EINVAL;
+        rc = qcel_job_submit(srv, slot, ctp->info.priority, &m, &m.job_id, &m.est_cycles);
+        if (rc) return rc;
+        memcpy(data, &m, sizeof m);
+        return reply(ctp, msg, sizeof m);
+    }
+    case DCMD_QCEL_WAIT: {
+        qcel_wait_t m;
+        if (!payload_ok(ctp, msg, sizeof m, 1, NULL)) return EINVAL;
+        memcpy(&m, data, sizeof m);
+        if (!payload_ok(ctp, msg, sizeof m, 1, &m.hdr) || m.timeout_ns != 0) return EINVAL;
+        rc = qcel_job_wait(srv, slot, ctp->rcvid, m.job_id, &m);
+        if (rc == -1) return _RESMGR_NOREPLY; /* answered when the job completes */
+        if (rc) return rc;
+        memcpy(data, &m, sizeof m);
+        return reply(ctp, msg, sizeof m);
+    }
+    case DCMD_QCEL_POLL: {
+        qcel_poll_t m;
+        if (!payload_ok(ctp, msg, sizeof m, 1, NULL)) return EINVAL;
+        memcpy(&m, data, sizeof m);
+        if (!payload_ok(ctp, msg, sizeof m, 1, &m.hdr)) return EINVAL;
+        rc = qcel_job_poll(srv, slot, m.job_id, &m.state);
+        if (rc) return rc;
+        memcpy(data, &m, sizeof m);
+        return reply(ctp, msg, sizeof m);
+    }
+    case DCMD_QCEL_CANCEL: {
+        qcel_cancel_t m;
+        if (!payload_ok(ctp, msg, sizeof m, 1, NULL)) return EINVAL;
+        memcpy(&m, data, sizeof m);
+        if (!payload_ok(ctp, msg, sizeof m, 1, &m.hdr)) return EINVAL;
+        rc = qcel_job_cancel(srv, slot, m.job_id);
+        return rc ? rc : reply(ctp, msg, 0);
+    }
+    case DCMD_QCEL_SET_EVENT: {
+        struct sigevent ev;
+        if (!payload_ok(ctp, msg, sizeof ev, 1, NULL)) return EINVAL;
+        memcpy(&ev, data, sizeof ev);
+        rc = qcel_ctx_set_event(srv, slot, ctp->rcvid, &ev);
+        return rc ? rc : reply(ctp, msg, 0);
+    }
     default:
-        return ENOSYS; /* import, submit and the rest arrive with the buffer and queue work */
+        return ENOSYS;
     }
 }
 
@@ -103,10 +190,12 @@ int qcel_resmgr_run(struct qcel_server *s, const char *path)
     dpp = dispatch_create();
     if (!dpp) return -errno;
     ra.nparts_max = 1;
-    ra.msg_max_size = 4096;
+    ra.msg_max_size = MSG_MAX;
     iofunc_func_init(_RESMGR_CONNECT_NFUNCS, &cf, _RESMGR_IO_NFUNCS, &io);
     io.devctl = do_devctl;
-    iofunc_attr_init(&attr, S_IFCHR | 0666, NULL, NULL);
+    iofunc_attr_init(&attr, S_IFCHR | s->mf.mode, NULL, NULL);
+    attr.uid = 0;
+    attr.gid = s->mf.gid;
     attr.mount = &mount;
     id = resmgr_attach(dpp, &ra, path, _FTYPE_ANY, 0, &cf, &io, &attr);
     if (id == -1) return -errno;
@@ -120,7 +209,7 @@ int qcel_resmgr_run(struct qcel_server *s, const char *path)
     tp.lo_water = 2; tp.hi_water = 4; tp.increment = 1; tp.maximum = 8;
     pool = thread_pool_create(&tp, POOL_FLAG_EXIT_SELF);
     if (!pool) return -errno;
-    qcel_log(SLOG2_INFO, "resmgr: serving %s", path);
+    qcel_log(SLOG2_INFO, "resmgr: serving %s mode %04o gid %u", path, (unsigned)s->mf.mode, (unsigned)s->mf.gid);
     thread_pool_start(pool);
     return -EIO;
 }

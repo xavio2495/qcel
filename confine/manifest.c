@@ -2,12 +2,12 @@
 #include <string.h>
 
 enum { K_PCI, K_BARS, K_IRQ, K_PATH, K_POOL, K_WINDOW, K_CONFINE, K_MAXJOB, K_QDEPTH, K_IST,
-       K_MODES, K_SECTYPE, K_ABIL, K_COUNT };
+       K_MODES, K_SECTYPE, K_ABIL, K_MODE, K_GID, K_COUNT };
 enum { S_NONE, S_DEVICE, S_DMA, S_ACCEL, S_SECURITY };
 
 static const struct { int sec; const char *name; int key; } keys[] = {
     { S_DEVICE, "pci", K_PCI }, { S_DEVICE, "bars", K_BARS }, { S_DEVICE, "irq", K_IRQ },
-    { S_DEVICE, "path", K_PATH }, { S_DMA, "pool", K_POOL }, { S_DMA, "window", K_WINDOW },
+    { S_DEVICE, "path", K_PATH }, { S_DEVICE, "mode", K_MODE }, { S_DEVICE, "gid", K_GID }, { S_DMA, "pool", K_POOL }, { S_DMA, "window", K_WINDOW },
     { S_DMA, "confine", K_CONFINE }, { S_ACCEL, "max_job_cycles", K_MAXJOB },
     { S_ACCEL, "queue_depth", K_QDEPTH }, { S_ACCEL, "ist_priority", K_IST },
     { S_ACCEL, "allowed_modes", K_MODES }, { S_SECURITY, "secpol_type", K_SECTYPE },
@@ -206,6 +206,22 @@ static int set_value(qcel_manifest *m, int key, const char *p)
     case K_PATH:
         rc = parse_str(&p, m->path, sizeof m->path); if (rc) return rc;
         rc = path_ok(m->path); if (rc) return rc; break;
+    case K_MODE: {   /* octal permission bits as a string: "0660" */
+        unsigned i, mv = 0;
+        size_t n;
+        rc = parse_str(&p, tmp, sizeof tmp); if (rc) return rc;
+        n = strlen(tmp);
+        if (n < 3 || n > 4) return QCEL_MF_E_VALUE;
+        for (i = 0; i < n; i++) {
+            if (tmp[i] < '0' || tmp[i] > '7') return QCEL_MF_E_VALUE;
+            mv = mv * 8 + (unsigned)(tmp[i] - '0');
+        }
+        if (mv == 0 || mv > 0777) return QCEL_MF_E_VALUE; /* no setuid, setgid or sticky bits */
+        m->mode = (uint16_t)mv; break; }
+    case K_GID:
+        rc = parse_uint(&p, &v); if (rc) return rc;
+        if (v > 0xffffffffu) return QCEL_MF_E_VALUE;
+        m->gid = (uint32_t)v; break;
     case K_POOL:
         rc = parse_str(&p, m->dma_pool, sizeof m->dma_pool); if (rc) return rc;
         rc = path_ok(m->dma_pool); if (rc) return rc; break;
@@ -312,6 +328,7 @@ int qcel_manifest_parse(const char *buf, size_t len, qcel_manifest *out, unsigne
     if (err_line) *err_line = 0;
     if (!out) return QCEL_MF_E_ARG;
     memset(out, 0, sizeof *out);
+    out->mode = 0660;
     if (!buf && len) return QCEL_MF_E_ARG;
     if (len > QCEL_MF_MAX_FILE) return QCEL_MF_E_TOOBIG;
 

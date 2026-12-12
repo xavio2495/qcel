@@ -84,9 +84,12 @@ static int s_submit(struct qcel_dev *d, const struct qcel_desc *desc)
 static int s_drain(struct qcel_dev *d, struct qcel_cqe *out, int max)
 {
     struct snpu *p = d->priv;
-    uint32_t tail = rd(d, R_CQ_TAIL), n;
+    uint32_t tail, n;
     int k = 0;
+    /* ack first, then read the tail: a completion landing after the ack raises a fresh interrupt, one
+       landing before it is already visible in the tail */
     wr(d, R_IRQ_ACK, IRQ_ALL);
+    tail = rd(d, R_CQ_TAIL);
     if (tail >= d->ring_size) return -1;
     n = (tail - p->cq_read) & (d->ring_size - 1);
     if (n > (uint32_t)max) return -1; /* more than we could have outstanding */

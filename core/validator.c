@@ -24,10 +24,10 @@ static const qcel_buf *find(const qcel_bufs *t, uint32_t id)
     return i < 0 ? NULL : &t->bufs[i];
 }
 
-int qcel_bufs_add(qcel_bufs *t, uint32_t id, uint32_t ctx, uint64_t size)
+int qcel_bufs_add(qcel_bufs *t, uint32_t id, uint64_t ctx, uint64_t size)
 {
     unsigned i;
-    if (!t || size == 0) return QCEL_E_INVAL;
+    if (!t || size == 0 || ctx == 0) return QCEL_E_INVAL;
     if (find(t, id)) return QCEL_E_EXIST;
     for (i = 0; i < QCEL_MAX_BUFS; i++) {
         if (!t->bufs[i].used) {
@@ -38,7 +38,7 @@ int qcel_bufs_add(qcel_bufs *t, uint32_t id, uint32_t ctx, uint64_t size)
     return QCEL_E_NOSPC;
 }
 
-int qcel_bufs_remove(qcel_bufs *t, uint32_t id, uint32_t ctx)
+int qcel_bufs_remove(qcel_bufs *t, uint32_t id, uint64_t ctx)
 {
     int i;
     if (!t) return QCEL_E_INVAL;
@@ -56,7 +56,7 @@ static int mul64(uint64_t a, uint64_t b, uint64_t *r)
 }
 
 /* Reference must name a buffer of ctx and fit it. */
-static int check_ref(const qcel_bufs *t, uint32_t ctx, const qcel_ref *r)
+static int check_ref(const qcel_bufs *t, uint64_t ctx, const qcel_ref *r)
 {
     const qcel_buf *b = find(t, r->buf_id);
     if (!b || b->ctx != ctx) return QCEL_E_PERM;
@@ -65,7 +65,7 @@ static int check_ref(const qcel_bufs *t, uint32_t ctx, const qcel_ref *r)
 }
 
 /* Expected int8 element counts for each operand; QCEL_E_DIMS if degenerate or overflowing. */
-static int shape(const qcel_submit *s, uint64_t *in, uint64_t *wt, uint64_t *out)
+static int shape(const qcel_subreq *s, uint64_t *in, uint64_t *wt, uint64_t *out)
 {
     const uint32_t *d = s->d;
     uint64_t a, ho, wo;
@@ -95,7 +95,7 @@ static int shape(const qcel_submit *s, uint64_t *in, uint64_t *wt, uint64_t *out
     return QCEL_OK;
 }
 
-int qcel_validate_submit(const qcel_bufs *t, uint32_t ctx, const qcel_submit *s,
+int qcel_validate_submit(const qcel_bufs *t, uint64_t ctx, const qcel_subreq *s,
                          const qcel_cost_params *p, uint64_t max_job_cycles,
                          uint64_t *est_out)
 {
@@ -104,7 +104,7 @@ int qcel_validate_submit(const qcel_bufs *t, uint32_t ctx, const qcel_submit *s,
     int rc;
     unsigned i;
 
-    if (!t || !s || !p || !est_out) return QCEL_E_INVAL;
+    if (!t || !s || !p || !est_out || ctx == 0) return QCEL_E_INVAL;
     if (s->op != QCEL_OP_GEMM && s->op != QCEL_OP_CONV && s->op != QCEL_OP_RELU) return QCEL_E_INVAL;
     if (s->in.len == 0 || s->out.len == 0) return QCEL_E_INVAL;
 

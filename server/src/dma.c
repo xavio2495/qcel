@@ -5,7 +5,7 @@
 #include <sys/mman.h>
 #include <sys/slog2.h>
 
-int qcel_dma_alloc(const char *pool, size_t len, struct qcel_dmabuf *out)
+int qcel_dma_alloc(const char *pool, size_t len, unsigned mask_bits, struct qcel_dmabuf *out)
 {
     off64_t off;
     size_t contig = 0;
@@ -25,6 +25,11 @@ int qcel_dma_alloc(const char *pool, size_t len, struct qcel_dmabuf *out)
         if (p == MAP_FAILED) return -errno;
     }
     if (posix_mem_offset64(p, len, &off, &contig, NULL) != 0 || contig < len) { munmap(p, len); return -EIO; }
+    if (mask_bits < 64 && (uint64_t)off + len > ((uint64_t)1 << mask_bits)) { /* the device cannot address it */
+        munmap(p, len);
+        qcel_log(SLOG2_ERROR, "dma: memory at %#llx is beyond the device's %u-bit reach", (unsigned long long)off, mask_bits);
+        return -ERANGE;
+    }
     memset(p, 0, len);
     out->va = p; out->bus = (uint64_t)off; out->len = len;
     return 0;

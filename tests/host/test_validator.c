@@ -29,7 +29,7 @@ int main(void)
 {
     qcel_bufs t;
     qcel_cost_params p = { 4, 8, 100, 1000, 2, 0, 0, 0 };
-    qcel_submit s = { QCEL_OP_GEMM, { 1, 0, 24 }, { 2, 0, 30 }, { 3, 0, 20 }, { 4, 5, 6, 0, 0, 0 } };
+    qcel_subreq s = { QCEL_OP_GEMM, { 1, 0, 24 }, { 2, 0, 30 }, { 3, 0, 20 }, { 4, 5, 6, 0, 0, 0 } };
     uint64_t est = 7;
     unsigned n, ok = 0, bad = 0;
 
@@ -74,7 +74,7 @@ int main(void)
     s.d[3] = 0;
     /* CONV 6x6x2 -> 3 out ch, k3 s1: in 72, wt 54, out 48 */
     {
-        qcel_submit c = { QCEL_OP_CONV, { 2, 0, 72 }, { 3, 0, 54 }, { 3, 0, 48 }, { 6, 6, 2, 3, 3, 1 } };
+        qcel_subreq c = { QCEL_OP_CONV, { 2, 0, 72 }, { 3, 0, 54 }, { 3, 0, 48 }, { 6, 6, 2, 3, 3, 1 } };
         qcel_bufs_init(&t);
         CHECK(qcel_bufs_add(&t, 2, 10, 10000000) == 0 && qcel_bufs_add(&t, 3, 10, 10000000) == 0);
         CHECK(qcel_validate_submit(&t, 10, &c, &p, CAP, &est) == QCEL_OK);
@@ -100,7 +100,7 @@ int main(void)
     /* random submits: whatever is accepted must be owned and inside */
     for (n = 0; n < 200000; n++) {
         uint32_t ctx = 10 + (uint32_t)(rnd() & 1);
-        qcel_submit r;
+        qcel_subreq r;
         int rc;
         uint32_t i;
         r.op = (uint16_t)(rnd() % 5);

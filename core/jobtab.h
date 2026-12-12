@@ -22,7 +22,7 @@ typedef struct {
 
 /* limit is clamped to QCEL_MAX_INFLIGHT; the caller keeps it below the device ring size. */
 void qcel_jobtab_init(qcel_jobtab *t, unsigned limit);
-/* Allocates a live, non-zero job id for ctx. QCEL_E_NOSPC at the limit. */
+/* Allocates a live, non-zero job id for ctx (non-zero). QCEL_E_NOSPC at the limit. */
 int qcel_jobtab_add(qcel_jobtab *t, uint32_t ctx, uint32_t *job_id);
 /* Removes job_id and returns its ctx; QCEL_E_PERM if it is not in flight. */
 int qcel_jobtab_complete(qcel_jobtab *t, uint32_t job_id, uint32_t *ctx);

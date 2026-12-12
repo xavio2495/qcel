@@ -21,7 +21,7 @@ enum {
 
 typedef struct {
     uint32_t id;
-    uint32_t ctx;
+    uint64_t ctx;     /* never 0 */
     uint64_t size;
     uint8_t used;
 } qcel_buf;
@@ -38,18 +38,18 @@ typedef struct {
     uint16_t op;
     qcel_ref in, wt, out; /* RELU: wt.len must be 0 and wt.buf_id is ignored */
     uint32_t d[6];        /* as in qcel_job */
-} qcel_submit;
+} qcel_subreq;
 
 void qcel_bufs_init(qcel_bufs *t);
-int qcel_bufs_add(qcel_bufs *t, uint32_t id, uint32_t ctx, uint64_t size);
+int qcel_bufs_add(qcel_bufs *t, uint32_t id, uint64_t ctx, uint64_t size);
 /* Table slot of a live buffer, or -1. */
 int qcel_bufs_slot(const qcel_bufs *t, uint32_t id);
-int qcel_bufs_remove(qcel_bufs *t, uint32_t id, uint32_t ctx);
+int qcel_bufs_remove(qcel_bufs *t, uint32_t id, uint64_t ctx);
 
 /* Checks a submit from context `ctx` against its buffers, shape and cap.
    On QCEL_OK, *est_out holds the estimate and every reference lies inside a
    buffer owned by ctx. On error *est_out is untouched. */
-int qcel_validate_submit(const qcel_bufs *t, uint32_t ctx, const qcel_submit *s,
+int qcel_validate_submit(const qcel_bufs *t, uint64_t ctx, const qcel_subreq *s,
                          const qcel_cost_params *p, uint64_t max_job_cycles,
                          uint64_t *est_out);
 

@@ -1,0 +1,527 @@
+#include "server.h"
+#include "../../core/errmap.h"
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/dispatch.h>
+#include <sys/iofunc.h>
+#include <sys/mman.h>
+#include <sys/slog2.h>
+
+#define DISPATCH_IDLE_PRIO 10
+
+/* Everything here runs with s->lock held unless a function says it takes the lock. */
+
+static struct qcel_ctxrec *ctx_of(struct qcel_server *s, int slot)
+{
+    return (slot >= 0 && slot < QCEL_MAX_CTX && s->ctx[slot].used) ? &s->ctx[slot] : NULL;
+}
+
+int qcel_hook_map(struct qcel_server *s, const struct qcel_sbuf *b) { (void)s; (void)b; return 0; }
+void qcel_hook_unmap(struct qcel_server *s, const struct qcel_sbuf *b) { (void)s; (void)b; }
+
+/* The dispatcher runs at the highest priority waiting in the queue, so a high-priority job is not
+   delayed by middle-priority work while it waits to be fed to the device. */
+static void retune(struct qcel_server *s)
+{
+    uint8_t p;
+    int want = qcel_queue_peek_prio(&s->queue, &p) == 0 ? (int)p : DISPATCH_IDLE_PRIO;
+    if (want < 1) want = 1;
+    (void)pthread_setschedprio(s->dispatcher, want);
+}
+
+/* ---- contexts and buffers ---- */
+
+int qcel_ctx_open(struct qcel_server *s, int *slot)
+{
+    int i, rc = EMFILE;
+    pthread_mutex_lock(&s->lock);
+    for (i = 0; i < QCEL_MAX_CTX; i++) {
+        if (!s->ctx[i].used) {
+            memset(&s->ctx[i], 0, sizeof s->ctx[i]);
+            s->ctx[i].used = 1;
+            s->ctx[i].id = ++s->next_ctx_id; /* 64-bit, starts at 1, never wraps in practice */
+            *slot = i;
+            rc = 0;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&s->lock);
+    return rc;
+}
+
+static void buf_free(struct qcel_server *s, int bslot)
+{
+    struct qcel_sbuf *b = &s->sbuf[bslot];
+    struct qcel_ctxrec *c = ctx_of(s, b->ctx_slot);
+    qcel_hook_unmap(s, b);
+    (void)munlock(b->va, b->len);
+    munmap(b->va, b->len);
+    s->imported_bytes -= b->len;
+    if (c && c->nbufs) c->nbufs--;
+    s->bufs.bufs[bslot].used = 0;
+    memset(b, 0, offsetof(struct qcel_sbuf, ext));
+    b->n_ext = 0;
+}
+
+/* Frees what a closed context still holds once none of its jobs is on the device. */
+static void ctx_try_reap(struct qcel_server *s, int slot)
+{
+    struct qcel_ctxrec *c = ctx_of(s, slot);
+    int i;
+    if (!c || !c->closing || c->running) return;
+    for (i = 0; i < QCEL_MAX_BUFS; i++)
+        if (s->bufs.bufs[i].used && s->sbuf[i].ctx_slot == slot) buf_free(s, i);
+    memset(c, 0, sizeof *c);
+}
+
+static void job_free(struct qcel_server *s, struct qcel_jobrec *j)
+{
+    struct qcel_ctxrec *c = ctx_of(s, j->ctx_slot);
+    if (c && c->njobs) c->njobs--;
+    memset(j, 0, sizeof *j);
+}
+
+static void job_unref(struct qcel_server *s, const struct qcel_jobrec *j)
+{
+    unsigned i;
+    for (i = 0; i < 3; i++) { /* RELU names in and out only */
+        int bs;
+        if (j->op == QCEL_OP_RELU_INT8 && i == 1) continue;
+        bs = qcel_bufs_slot(&s->bufs, j->buf[i]);
+        if (bs >= 0 && s->sbuf[bs].refs) s->sbuf[bs].refs--;
+    }
+}
+
+void qcel_ctx_close(struct qcel_server *s, int slot)
+{
+    struct qcel_ctxrec *c;
+    unsigned i;
+    pthread_mutex_lock(&s->lock);
+    c = ctx_of(s, slot);
+    if (c) {
+        c->closing = 1;
+        c->has_event = 0;
+        for (i = 0; i < QCEL_MAX_JOBS; i++) {
+            struct qcel_jobrec *j = &s->jobs[i];
+            if (j->state == J_FREE || j->ctx_slot != slot) continue;
+            j->has_waiter = 0;
+            if (j->state == J_QUEUED) {
+                (void)qcel_queue_cancel(&s->queue, &j->node);
+                job_unref(s, j);
+                job_free(s, j);
+            } else if (j->state == J_DONE) {
+                job_free(s, j);
+            } else {
+                j->orphan = 1; /* on the device: its buffers stay mapped until it completes */
+            }
+        }
+        retune(s);
+        ctx_try_reap(s, slot);
+    }
+    pthread_mutex_unlock(&s->lock);
+}
+
+/* Walks the mapping page run by page run and records the physical extents; false if anything is off. */
+static int walk_extents(struct qcel_server *s, struct qcel_sbuf *b)
+{
+    size_t off = 0;
+    b->n_ext = 0;
+    while (off < b->len) {
+        off64_t pa;
+        size_t contig = 0;
+        struct qcel_ext *last = b->n_ext ? &b->ext[b->n_ext - 1] : NULL;
+        if (mem_offset64((uint8_t *)b->va + off, NOFD, b->len - off, &pa, &contig) != 0) return 0;
+        if (contig == 0 || contig > b->len - off) return 0;
+        if ((uint64_t)pa > UINT64_MAX - contig) return 0;
+        if (s->dev.dma_mask_bits < 64 && (uint64_t)pa + contig > ((uint64_t)1 << s->dev.dma_mask_bits)) return 0;
+        if (last && last->bus + last->len == (uint64_t)pa && (uint64_t)last->len + contig <= UINT32_MAX) {
+            last->len += (uint32_t)contig;
+        } else {
+            if (b->n_ext >= QCEL_MAX_EXT || contig > UINT32_MAX) return 0;
+            b->ext[b->n_ext].bus = (uint64_t)pa;
+            b->ext[b->n_ext].len = (uint32_t)contig;
+            b->n_ext++;
+        }
+        off += contig;
+    }
+    return 1;
+}
+
+int qcel_buf_import(struct qcel_server *s, int slot, uint64_t handle, uint64_t size, uint32_t flags, uint32_t *buf_id)
+{
+    struct qcel_ctxrec *c;
+    struct qcel_sbuf *b;
+    void *va;
+    uint32_t id;
+    int rc = 0, bs, tries;
+
+    if (flags != 0 || size == 0 || size % QCEL_PAGE || size > QCEL_BUF_MAX_BYTES) return EINVAL;
+    pthread_mutex_lock(&s->lock);
+    c = ctx_of(s, slot);
+    if (!c || c->closing) { rc = EBADF; goto out; }
+    if (c->nbufs >= QCEL_CTX_MAX_BUFS) { rc = EMFILE; goto out; }
+    if (size > s->mf.dma_window || s->imported_bytes > s->mf.dma_window - size) { rc = ENOSPC; goto out; }
+
+    va = mmap_handle(NULL, (size_t)size, PROT_READ | PROT_WRITE, MAP_SHARED, (shm_handle_t)handle, 0);
+    if (va == MAP_FAILED) { rc = errno ? errno : EINVAL; goto out; }
+    /* the device will write into these pages: keep them resident for as long as they are imported */
+    if (mlock(va, (size_t)size) != 0) { rc = errno ? errno : EAGAIN; munmap(va, (size_t)size); goto out; }
+
+    for (tries = 0; tries < 8; tries++) { /* ids are never 0 and never in use */
+        id = ++s->next_buf_id;
+        if (id != 0 && qcel_bufs_slot(&s->bufs, id) < 0) break;
+        id = 0;
+    }
+    if (id == 0) { rc = EAGAIN; munlock(va, (size_t)size); munmap(va, (size_t)size); goto out; }
+    if (qcel_bufs_add(&s->bufs, id, c->id, size) != QCEL_OK) {
+        rc = ENOSPC; munlock(va, (size_t)size); munmap(va, (size_t)size); goto out;
+    }
+    bs = qcel_bufs_slot(&s->bufs, id);
+    b = &s->sbuf[bs];
+    b->va = va; b->len = (size_t)size; b->refs = 0; b->ctx_slot = slot;
+    if (!walk_extents(s, b) || qcel_hook_map(s, b) != 0) {
+        s->bufs.bufs[bs].used = 0;
+        munlock(va, (size_t)size); munmap(va, (size_t)size);
+        memset(b, 0, offsetof(struct qcel_sbuf, ext));
+        rc = EFAULT;
+        goto out;
+    }
+    c->nbufs++;
+    s->imported_bytes += size;
+    *buf_id = id;
+    qcel_log(SLOG2_INFO, "import: buffer %u, %llu bytes in %u extent(s)", id, (unsigned long long)size, b->n_ext);
+out:
+    pthread_mutex_unlock(&s->lock);
+    return rc;
+}
+
+int qcel_buf_release(struct qcel_server *s, int slot, uint32_t buf_id)
+{
+    struct qcel_ctxrec *c;
+    int bs, rc = 0;
+    pthread_mutex_lock(&s->lock);
+    c = ctx_of(s, slot);
+    bs = qcel_bufs_slot(&s->bufs, buf_id);
+    if (!c || bs < 0 || s->bufs.bufs[bs].ctx != c->id) rc = ENOENT; /* unknown and foreign look the same */
+    else if (s->sbuf[bs].refs) rc = EBUSY;
+    else buf_free(s, bs);
+    pthread_mutex_unlock(&s->lock);
+    return rc;
+}
+
+/* ---- scatter-gather tables ---- */
+
+/* Entries needed for [off, off+len) of a buffer; 0 if the range does not fit its extents. */
+static unsigned sg_count(const struct qcel_sbuf *b, uint64_t off, uint64_t len)
+{
+    unsigned i, n = 0;
+    uint64_t pos = 0;
+    for (i = 0; i < b->n_ext && len; i++) {
+        uint64_t end = pos + b->ext[i].len, lo, hi;
+        if (end > off) {
+            lo = off > pos ? off : pos;
+            hi = off + len < end ? off + len : end;
+            if (hi > lo) { n++; len -= hi - lo; off = hi; }
+        }
+        pos = end;
+    }
+    return len == 0 ? n : 0;
+}
+
+static void sg_build(const struct qcel_sbuf *b, uint64_t off, uint64_t len, uint8_t *tab)
+{
+    unsigned i, n = 0, total = sg_count(b, off, len);
+    uint64_t pos = 0;
+    for (i = 0; i < b->n_ext && len; i++) {
+        uint64_t end = pos + b->ext[i].len, lo, hi;
+        if (end > off) {
+            lo = off > pos ? off : pos;
+            hi = off + len < end ? off + len : end;
+            if (hi > lo) {
+                uint64_t addr = b->ext[i].bus + (lo - pos);
+                uint32_t l = (uint32_t)(hi - lo), fl = (++n == total) ? 1u : 0u;
+                memcpy(tab + (size_t)(n - 1) * 16, &addr, 8);
+                memcpy(tab + (size_t)(n - 1) * 16 + 8, &l, 4);
+                memcpy(tab + (size_t)(n - 1) * 16 + 12, &fl, 4);
+                len -= hi - lo; off = hi;
+            }
+        }
+        pos = end;
+    }
+}
+
+/* ---- jobs ---- */
+
+int qcel_job_submit(struct qcel_server *s, int slot, int prio, const qcel_submit_t *w, uint64_t *job_id, uint64_t *est)
+{
+    struct qcel_ctxrec *c;
+    struct qcel_jobrec *j = NULL;
+    qcel_subreq cs;
+    unsigned i;
+    int rc = 0, v;
+
+    if (w->flags != 0 || w->reserved0 != 0) return EINVAL;
+    memset(&cs, 0, sizeof cs);
+    cs.op = w->op;
+    cs.in.buf_id = w->in.buf_id; cs.in.off = w->in.off; cs.in.len = w->in.len;
+    cs.wt.buf_id = w->wt.buf_id; cs.wt.off = w->wt.off; cs.wt.len = w->wt.len;
+    cs.out.buf_id = w->out.buf_id; cs.out.off = w->out.off; cs.out.len = w->out.len;
+    for (i = 0; i < 6; i++) cs.d[i] = w->dims[i];
+    if (prio < 0) prio = 0;
+    if (prio > 255) prio = 255;
+
+    pthread_mutex_lock(&s->lock);
+    c = ctx_of(s, slot);
+    if (!c || c->closing) { rc = EBADF; goto out; }
+    if (c->njobs >= QCEL_CTX_MAX_JOBS) { rc = EAGAIN; goto out; }
+    for (i = 0; i < QCEL_MAX_JOBS; i++) if (s->jobs[i].state == J_FREE) { j = &s->jobs[i]; break; }
+    if (!j) { rc = EAGAIN; goto out; }
+
+    v = qcel_validate_submit(&s->bufs, c->id, &cs, &s->dev.cost, s->mf.max_job_cycles, est);
+    if (v != QCEL_OK) { rc = qcel_err_to_errno(v); goto out; }
+    for (i = 0; i < 3; i++) { /* every operand must fit in a scatter-gather table */
+        const qcel_ref *r = i == 0 ? &cs.in : i == 1 ? &cs.wt : &cs.out;
+        unsigned n;
+        if (cs.op == QCEL_OP_RELU && i == 1) continue;
+        n = sg_count(&s->sbuf[qcel_bufs_slot(&s->bufs, r->buf_id)], r->off, r->len);
+        if (n == 0 || n > QCEL_SG_ENTRIES) { rc = E2BIG; goto out; }
+    }
+
+    memset(j, 0, sizeof *j);
+    j->state = J_QUEUED; j->ctx_slot = slot; j->prio = (uint8_t)prio; j->op = cs.op;
+    j->id = ++s->next_job_id;
+    j->buf[0] = cs.in.buf_id; j->buf[1] = cs.wt.buf_id; j->buf[2] = cs.out.buf_id;
+    j->off[0] = cs.in.off; j->off[1] = cs.wt.off; j->off[2] = cs.out.off;
+    j->len[0] = cs.in.len; j->len[1] = cs.wt.len; j->len[2] = cs.out.len;
+    for (i = 0; i < 6; i++) j->dims[i] = cs.d[i];
+    j->est = *est;
+    j->submit_cycles = s->dev.ops->read_cycles(&s->dev);
+    for (i = 0; i < 3; i++) {
+        int bs;
+        if (cs.op == QCEL_OP_RELU && i == 1) continue;
+        bs = qcel_bufs_slot(&s->bufs, j->buf[i]);
+        s->sbuf[bs].refs++;
+    }
+    if (qcel_queue_push(&s->queue, &j->node, (uint8_t)prio) != 0) { /* cannot happen: the node was zeroed */
+        job_unref(s, j); memset(j, 0, sizeof *j); rc = EAGAIN; goto out;
+    }
+    c->njobs++;
+    *job_id = j->id;
+    retune(s);
+    pthread_cond_signal(&s->kick);
+out:
+    pthread_mutex_unlock(&s->lock);
+    return rc;
+}
+
+static struct qcel_jobrec *find_job(struct qcel_server *s, int slot, uint64_t id)
+{
+    unsigned i;
+    if (id == 0) return NULL;
+    for (i = 0; i < QCEL_MAX_JOBS; i++)
+        if (s->jobs[i].state != J_FREE && s->jobs[i].id == id && s->jobs[i].ctx_slot == slot) return &s->jobs[i];
+    return NULL;
+}
+
+static void fill_wait(const struct qcel_jobrec *j, qcel_wait_t *w)
+{
+    memset(w, 0, sizeof *w);
+    w->hdr.abi_major = QCEL_ABI_MAJOR; w->hdr.abi_minor = QCEL_ABI_MINOR; w->hdr.size = sizeof *w;
+    w->job_id = j->id; w->status = j->status; w->cycles = j->cycles; w->wait_cycles = j->wait_cycles;
+}
+
+int qcel_job_wait(struct qcel_server *s, int slot, rcvid_t rcvid, uint64_t job_id, qcel_wait_t *out)
+{
+    struct qcel_jobrec *j;
+    int rc = 0;
+    pthread_mutex_lock(&s->lock);
+    j = find_job(s, slot, job_id);
+    if (!j) rc = ENOENT;
+    else if (j->state == J_DONE) { fill_wait(j, out); job_free(s, j); }
+    else if (j->has_waiter) rc = EBUSY;
+    else { j->has_waiter = 1; j->waiter = rcvid; rc = -1; }
+    pthread_mutex_unlock(&s->lock);
+    return rc;
+}
+
+int qcel_job_poll(struct qcel_server *s, int slot, uint64_t job_id, uint32_t *state)
+{
+    struct qcel_jobrec *j;
+    pthread_mutex_lock(&s->lock);
+    j = find_job(s, slot, job_id);
+    *state = !j ? QCEL_JOB_UNKNOWN : j->state == J_QUEUED ? QCEL_JOB_QUEUED : j->state == J_RUNNING ? QCEL_JOB_RUNNING : QCEL_JOB_DONE;
+    pthread_mutex_unlock(&s->lock);
+    return 0;
+}
+
+int qcel_job_cancel(struct qcel_server *s, int slot, uint64_t job_id)
+{
+    struct qcel_jobrec *j;
+    int rc = 0;
+    pthread_mutex_lock(&s->lock);
+    j = find_job(s, slot, job_id);
+    if (!j || j->state == J_DONE) rc = ENOENT;
+    else if (j->state == J_RUNNING) rc = EBUSY; /* on the device: not preemptible */
+    else {
+        (void)qcel_queue_cancel(&s->queue, &j->node);
+        job_unref(s, j);
+        job_free(s, j);
+        retune(s);
+    }
+    pthread_mutex_unlock(&s->lock);
+    return rc;
+}
+
+int qcel_ctx_set_event(struct qcel_server *s, int slot, rcvid_t rcvid, const struct sigevent *ev)
+{
+    struct qcel_ctxrec *c;
+    int rc = 0;
+    if (ev->sigev_notify != SIGEV_PULSE) return EINVAL; /* only pulses are delivered */
+    pthread_mutex_lock(&s->lock);
+    c = ctx_of(s, slot);
+    if (!c || c->closing) rc = EBADF;
+    else { c->ev = *ev; c->ev_rcvid = rcvid; c->has_event = 1; }
+    pthread_mutex_unlock(&s->lock);
+    return rc;
+}
+
+/* ---- dispatch and completion ---- */
+
+/* Hands the next queued job to the device. Lock held. */
+static void feed(struct qcel_server *s)
+{
+    struct qcel_jobrec *j = (struct qcel_jobrec *)qcel_queue_pop(&s->queue); /* node is the first member */
+    struct qcel_desc d;
+    uint32_t devid;
+    unsigned i, slot = 0;
+    uint8_t *sg;
+
+    for (slot = 0; slot < s->dev.jobs.limit && (s->sg_busy >> slot & 1); slot++) ;
+    if (slot >= s->dev.jobs.limit) { /* cannot happen: slots match the in-flight limit */
+        (void)qcel_queue_push(&s->queue, &j->node, j->prio);
+        return;
+    }
+    memset(&d, 0, sizeof d);
+    d.op = j->op; d.flags = QCEL_DESC_IRQ_ON_DONE;
+    for (i = 0; i < 3; i++) d.len[i] = j->len[i];
+    if (j->op == QCEL_OP_GEMM_INT8) {
+        memcpy(d.dims, &j->dims[0], 12);
+    } else if (j->op == QCEL_OP_CONV_INT8) {
+        for (i = 0; i < 6; i++) { uint16_t v = (uint16_t)j->dims[i]; memcpy(d.dims + 2 * i, &v, 2); }
+    }
+    d.budget_cycles = j->est <= 0x7fffffffu ? (uint32_t)(j->est * 2) : 0;
+    sg = (uint8_t *)s->sg.va + (size_t)slot * QCEL_SG_SLOT_BYTES;
+    for (i = 0; i < 3; i++) {
+        int bs;
+        uint8_t *tab = sg + (size_t)i * QCEL_SG_ENTRIES * 16;
+        if (j->op == QCEL_OP_RELU_INT8 && i == 1) continue;
+        bs = qcel_bufs_slot(&s->bufs, j->buf[i]);
+        sg_build(&s->sbuf[bs], j->off[i], j->len[i], tab);
+        d.sg[i] = s->sg.bus + (uint64_t)((size_t)slot * QCEL_SG_SLOT_BYTES + (size_t)i * QCEL_SG_ENTRIES * 16);
+    }
+    if (qcel_dev_submit(&s->dev, (uint32_t)(j - s->jobs) + 1u, &d, &devid) != QCEL_OK) {
+        /* the device refused it: report the failure through the normal completion path */
+        j->state = J_RUNNING;
+        s->ctx[j->ctx_slot].running++;
+        j->sg_slot = 0xff;
+        {   struct qcel_cqe c = { 0, QCEL_E_BADDESC, 0, 0 };
+            qcel_complete_job(s, j, &c, j->submit_cycles);
+        }
+        return;
+    }
+    s->sg_busy |= (uint64_t)1 << slot;
+    j->sg_slot = (uint8_t)slot;
+    j->state = J_RUNNING;
+    s->ctx[j->ctx_slot].running++;
+}
+
+static void *dispatcher(void *arg)
+{
+    struct qcel_server *s = arg;
+    pthread_mutex_lock(&s->lock);
+    for (;;) {
+        while (!(s->queue.count && s->dev.jobs.n < s->dev.jobs.limit)) pthread_cond_wait(&s->kick, &s->lock);
+        feed(s);
+        retune(s);
+    }
+    return NULL;
+}
+
+/* A job has finished (or failed to start): record it, wake its waiter, deliver its event. Lock held. */
+void qcel_complete_job(struct qcel_server *s, struct qcel_jobrec *j, const struct qcel_cqe *cqe, uint64_t now)
+{
+    struct qcel_ctxrec *c = &s->ctx[j->ctx_slot];
+    int slot = j->ctx_slot;
+
+    if (j->sg_slot != 0xff) s->sg_busy &= ~((uint64_t)1 << j->sg_slot);
+    job_unref(s, j);
+    if (c->running) c->running--;
+    j->status = cqe->status; j->cycles = cqe->cycles;
+    j->wait_cycles = now >= j->submit_cycles ? now - j->submit_cycles : 0;
+    s->completed++;
+    if (cqe->status != QCEL_E_OK) s->failed++;
+    if (j->orphan) {
+        job_free(s, j);
+    } else {
+        j->state = J_DONE;
+        if (j->has_waiter) {
+            struct { struct _io_devctl_reply o; qcel_wait_t w; } r;
+            memset(&r, 0, sizeof r);
+            fill_wait(j, &r.w);
+            r.o.nbytes = sizeof r.w;
+            (void)MsgReply(j->waiter, EOK, &r, sizeof r);
+            job_free(s, j);
+        }
+        if (c->has_event) (void)MsgDeliverEvent(c->ev_rcvid, &c->ev);
+    }
+    ctx_try_reap(s, slot);
+}
+
+void qcel_on_irq(void *arg, int vector)
+{
+    struct qcel_server *s = arg;
+    struct qcel_cqe out[QCEL_MAX_INFLIGHT];
+    uint32_t ctx[QCEL_MAX_INFLIGHT];
+    unsigned faults_before;
+    uint64_t now;
+    int n, i;
+
+    pthread_mutex_lock(&s->lock);
+    faults_before = s->dev.faults;
+    n = qcel_dev_drain(&s->dev, out, ctx);
+    now = s->dev.ops->read_cycles(&s->dev);
+    for (i = 0; i < n; i++) {
+        if (ctx[i] == QCEL_SELFTEST_CTX) { /* the built-in self-test owns no job record */
+            s->completed++;
+            if (out[i].status != QCEL_E_OK) s->failed++;
+        } else if (ctx[i] >= 1 && ctx[i] <= QCEL_MAX_JOBS && s->jobs[ctx[i] - 1].state == J_RUNNING) {
+            qcel_complete_job(s, &s->jobs[ctx[i] - 1], &out[i], now);
+        } else {
+            qcel_log(SLOG2_ERROR, "completion for unknown job slot %u ignored", ctx[i]);
+        }
+    }
+    if (s->dev.faults != faults_before)
+        qcel_log(SLOG2_ERROR, "device fault on vector %d: device reset, %d jobs completed with an error status", vector, n);
+    pthread_cond_broadcast(&s->done);
+    pthread_cond_signal(&s->kick);
+    pthread_mutex_unlock(&s->lock);
+}
+
+int qcel_jobs_init(struct qcel_server *s)
+{
+    pthread_attr_t at;
+    struct sched_param sp;
+    int rc;
+    pthread_cond_init(&s->kick, NULL);
+    qcel_queue_init(&s->queue);
+    qcel_bufs_init(&s->bufs);
+    pthread_attr_init(&at);
+    pthread_attr_setinheritsched(&at, PTHREAD_EXPLICIT_SCHED);
+    pthread_attr_setschedpolicy(&at, SCHED_FIFO);
+    sp.sched_priority = DISPATCH_IDLE_PRIO;
+    pthread_attr_setschedparam(&at, &sp);
+    rc = pthread_create(&s->dispatcher, &at, dispatcher, s);
+    pthread_attr_destroy(&at);
+    return -rc;
+}
