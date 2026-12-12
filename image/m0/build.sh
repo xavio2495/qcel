@@ -39,6 +39,15 @@ for bin in ${EXTRA_IFS_BINS:-}; do
   [ -f "$bin" ] || { echo "EXTRA_IFS_BINS: $bin not found" >&2; exit 1; }
   echo "[perms=0755] $(basename "$bin")=$bin" >> "$vm/local/snippets/ifs_files.custom.tests"
 done
+# The qcel-confine launcher (manifest, plan and facts parsers are shared with the host build)
+repo="$here/../.."
+qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 \
+    -o "$vm/bin/qcel-confine" "$repo/confine/qnx/main.c" "$repo/confine/qnx/launch.c" \
+    "$repo/confine/manifest.c" "$repo/confine/plan.c" "$repo/confine/facts.c" -lpci
+echo "[perms=0755] qcel-confine=$vm/bin/qcel-confine" >> "$vm/local/snippets/ifs_files.custom.tests"
+for mf in "$repo"/tests/target/*.manifest; do
+  [ -e "$mf" ] && echo "[perms=0644] $(basename "$mf")=$mf" >> "$vm/local/snippets/ifs_files.custom.tests"
+done
 cat "$vm/local/snippets/ifs_files.custom.tests" >> "$vm/local/snippets/ifs_files.custom"
 rm "$vm/local/snippets/ifs_files.custom.tests"
 cd "$vm"
