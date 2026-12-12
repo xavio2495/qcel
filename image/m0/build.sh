@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Builds the M0 guest: QNX 8.0 x86_64 for QEMU q35 (AHCI disk) with smmuman started from the IFS.
+# Output goes to $QNX_VM_DIR (default ~/projects/qnx/vm/qcel-m0), never into the repo.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+. "$HOME/projects/qnx/env.sh"
+vm=${QNX_VM_DIR:-$HOME/projects/qnx/vm/qcel-m0}
+tool=$QNX_HOST/../../common/mkqnximage
+mkdir -p "$vm/local/snippets"
+cp "$here"/snippets/* "$vm/local/snippets/"
+# q35 has no IDE controller, so take the SDP's own qemu definitions and switch only the disk driver to AHCI
+# and make startup verbose so the boot log lists every ACPI table it finds (DMAR is what smmuman needs)
+sed -e 's/^#define __DEVB_NAME__ devb-eide$/#define __DEVB_NAME__ devb-ahci/' \
+    -e 's/^\(#define __STARTUP__ startup-x86 .*\)$/\1 -vvv/' \
+    "$tool/qemu/snippets/definitions.type_qemu" > "$vm/local/snippets/definitions.type_qemu"
+grep -q 'devb-ahci' "$vm/local/snippets/definitions.type_qemu"
+# Target test programs, cross-compiled outside the repo and added to the IFS under /proc/boot
+mkdir -p "$vm/bin"
+: > "$vm/local/snippets/ifs_files.custom.tests"
+for src in "$here"/../../tests/target/*.c; do
+  [ -e "$src" ] || continue
+  bin="$vm/bin/$(basename "$src" .c)"
+  qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 \
+      -o "$bin" "$src" -lsmmu -lpci
+  echo "[perms=0755] $(basename "$bin")=$bin" >> "$vm/local/snippets/ifs_files.custom.tests"
+done
+cat "$vm/local/snippets/ifs_files.custom.tests" >> "$vm/local/snippets/ifs_files.custom"
+rm "$vm/local/snippets/ifs_files.custom.tests"
+cd "$vm"
+mkqnximage --noprompt --force --clean --type=qemu --arch=x86_64 --cpu=2 --ram=1G \
+    --graphics=no --python=no --ssh-ident=none --ip=dhcp "$@"
+grep -q 'devb-ahci' output/option_files/definitions.type_qemu   # our override, not the SDP default, was used
+ls -l output/ifs.bin output/disk-qemu.vmdk

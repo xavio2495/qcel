@@ -1,0 +1,3 @@
+# IOMMU manager and its Intel VT-d backend
+sbin/smmuman
+lib/dll/smmu-vtd.so

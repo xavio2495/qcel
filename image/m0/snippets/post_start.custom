@@ -1,0 +1,4 @@
+# smmuman's ACPI DMAR parser rejects QEMU's q35 DMAR, so ACPI is ignored and QEMU's single VT-d unit is
+# declared at its fixed register base (intel-iommu: 0xfed90000), with each device we confine bound to it
+# (edu is 00:03.0). Started here, after slogger2 and pci-server: started from the IFS it exits silently.
+smmuman smmu vtd ignore unit vtd0 0xfed90000 device pci:0:3.0 use vtd0
