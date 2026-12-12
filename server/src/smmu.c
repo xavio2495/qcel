@@ -215,6 +215,13 @@ void qcel_hook_job_unmap(struct qcel_server *s, struct qcel_jobrec *j)
 /* A fault is blamed on a context only when it pairs with a DMA-error completion of one of that context's jobs (see
    core/pairing.h). The device's own idea of the running job is not used: by the time a fault is handled it may have
    moved on to someone else's job. Anything unpaired or ambiguous is logged and counted, and kills nobody. */
+/* How long a fault waits for the job that caused it. 200 ms, like the 16-event window in core/pairing.h, is a judgment
+   call, not a measurement: long enough for the completion interrupt to be handled, short enough that a stale fault
+   cannot meet a later job's evidence.
+   Known limit, on the safe side: QEMU's intel-iommu records one fault until it is acknowledged ("compression of
+   faults"), so two DMA-error jobs close together can yield one fault. The second job's E_DMA then has no partner and
+   its context is spared that time. Sparing a rogue once costs nothing (the IOMMU already blocked the write); killing
+   an honest client does. */
 #define PAIR_MAX_AGE_NS (200ull * 1000000ull)
 
 static uint64_t mono_ns(void)

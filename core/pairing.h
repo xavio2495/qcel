@@ -21,6 +21,8 @@
 
 #define QCEL_PAIR_EV 16
 #define QCEL_PAIR_FLT 16
+/* Judgment, not measurement: wide enough for a fault and its completion to arrive in either order past a burst of other
+   completions, narrow enough that evidence does not outlive the fault it belongs to. */
 #define QCEL_PAIR_WINDOW 16
 
 enum { QCEL_PAIR_KILL = 1, QCEL_PAIR_PROBE, QCEL_PAIR_UNATTRIBUTED, QCEL_PAIR_AMBIGUOUS };
