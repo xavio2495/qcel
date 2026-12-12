@@ -24,6 +24,30 @@ typedef struct { iofunc_ocb_t base; int slot; } qcel_ocb;
 
 static struct qcel_server *srv;
 
+/* Who is calling, from the message in hand (the open-time lookup is only a first try): the security type the
+   kernel attached to the sender and its uid. Fixed for the life of the open once known. */
+static void learn_identity(resmgr_context_t *ctp, const qcel_ocb *o)
+{
+    struct _client_info ci;
+    int known;
+    pthread_mutex_lock(&srv->lock);
+    known = srv->ctx[o->slot].ident_ok;
+    pthread_mutex_unlock(&srv->lock);
+    if (known) return;
+    if (ConnectClientInfo(ctp->info.scoid, &ci, 0) == -1) return;
+    qcel_ctx_identity(srv, o->slot, ctp->info.type_id, (uint32_t)ci.cred.euid);
+}
+
+static int is_controller(resmgr_context_t *ctp, const qcel_ocb *o)
+{
+    int r;
+    learn_identity(ctp, o);
+    pthread_mutex_lock(&srv->lock);
+    r = srv->ctx[o->slot].controller;
+    pthread_mutex_unlock(&srv->lock);
+    return r;
+}
+
 static iofunc_ocb_t *ocb_calloc(resmgr_context_t *ctp, iofunc_attr_t *attr)
 {
     qcel_ocb *o = calloc(1, sizeof *o);
@@ -43,6 +67,8 @@ static void ocb_free(iofunc_ocb_t *ocb)
 
 /* Largest payload any command can carry, for the local copy. */
 union payload {
+    qcel_config_t config; qcel_admit_t admit; qcel_contract_t contract; qcel_shed_t shed; qcel_atrisk_t atrisk;
+    qcel_subscribe_t subscribe; qcel_thermal_t thermal; qcel_profile_t profile; qcel_hdr hdr;
     qcel_version_t version; qcel_caps_t caps; qcel_import_t import; qcel_release_t release;
     qcel_submit_t submit; qcel_wait_t wait; qcel_poll_t poll; qcel_cancel_t cancel; qcel_stats_t stats;
     struct sigevent ev;
@@ -90,6 +116,7 @@ static int do_devctl(resmgr_context_t *ctp, io_devctl_t *msg, void *vocb)
     if (v == QCEL_E_NOSPC) return ENOSYS;
     if (v != QCEL_OK || dec.size > sizeof m) return EINVAL;
     size = dec.size;
+    learn_identity(ctp, (qcel_ocb *)vocb);
     memset(&m, 0, sizeof m);
     if (dec.reads) memcpy(&m, data, size);
 
@@ -105,9 +132,12 @@ static int do_devctl(resmgr_context_t *ctp, io_devctl_t *msg, void *vocb)
         fill_hdr(&c->hdr, size);
         c->ops = 7;
         c->queue_depth = srv->dev.jobs.limit;
-        c->max_job_cycles = srv->mf.max_job_cycles;
+        pthread_mutex_lock(&srv->lock);
+        c->max_job_cycles = srv->cfg.max_job_cycles;
         c->blocking_cycles = srv->blocking_cycles;
-        c->blocking_model_ns = 0; /* nominal clock unknown */
+        c->blocking_model_ns = qcel_cfg_blocking_ns(&srv->env, &srv->cfg);
+        c->queue_depth = srv->dev.jobs.limit;
+        pthread_mutex_unlock(&srv->lock);
         c->macs_per_cycle = p->macs_per_cycle; c->dma_bytes_per_cycle = p->dma_bytes_per_cycle;
         c->job_overhead = p->job_overhead; c->sram_bytes = p->sram_bytes; c->refetch_factor = p->refetch_factor;
         c->confine_mode = srv->mf.strict;
@@ -150,6 +180,51 @@ static int do_devctl(resmgr_context_t *ctp, io_devctl_t *msg, void *vocb)
         rc = qcel_ctx_set_event(srv, slot, ctp->rcvid, &m.ev);
         if (rc) return rc;
         break;
+    case QCEL_CMD_CONFIG_GET:
+        qcel_cfg_fill(srv, &m.config);
+        break;
+    case QCEL_CMD_CONFIG_SET:
+        if (!is_controller(ctp, (qcel_ocb *)vocb)) return EPERM;
+        rc = qcel_cfg_request(srv, &m.config.cfg, &m.config);
+        if (rc) return rc;
+        break;
+    case QCEL_CMD_ADMIT:
+        if (!is_controller(ctp, (qcel_ocb *)vocb)) return EPERM;
+        rc = qcel_admit_cfg(srv, &m.admit.cfg, &m.admit);
+        if (rc) return rc;
+        break;
+    case QCEL_CMD_CONTRACT:
+        rc = qcel_contract_op(srv, slot, ctp->info.priority, &m.contract);
+        if (rc) return rc;
+        break;
+    case QCEL_CMD_SHED:
+        if (!is_controller(ctp, (qcel_ocb *)vocb)) return EPERM;
+        rc = qcel_shed_best_effort(srv, &m.shed.count);
+        if (rc) return rc;
+        break;
+    case QCEL_CMD_AT_RISK:
+        if (!is_controller(ctp, (qcel_ocb *)vocb)) return EPERM;
+        m.atrisk.text[sizeof m.atrisk.text - 1] = '\0';
+        rc = qcel_at_risk_raise(srv, m.atrisk.text);
+        if (rc) return rc;
+        break;
+    case QCEL_CMD_SUBSCRIBE:
+        if (m.subscribe.kind == QCEL_SUB_THERMAL && !is_controller(ctp, (qcel_ocb *)vocb)) return EPERM;
+        rc = qcel_subscribe_op(srv, slot, ctp->rcvid, m.subscribe.kind, m.subscribe.ev);
+        if (rc) return rc;
+        break;
+    case QCEL_CMD_THERMAL_GET:
+        qcel_thermal_fill(srv, &m.thermal);
+        break;
+    case QCEL_CMD_PROFILE_SET:
+        if (!is_controller(ctp, (qcel_ocb *)vocb)) return EPERM;
+        rc = qcel_profile_set_op(srv, &m.profile);
+        if (rc) return rc;
+        break;
+    case QCEL_CMD_PROFILE_CLEAR:
+        if (!is_controller(ctp, (qcel_ocb *)vocb)) return EPERM;
+        qcel_profile_clear_op(srv);
+        break;
 #ifdef QCEL_TEST_HOOKS
     case QCEL_CMD_TEST:
         rc = qcel_test_hook(srv, slot, m.test.kind, m.test.arg);
@@ -160,7 +235,8 @@ static int do_devctl(resmgr_context_t *ctp, io_devctl_t *msg, void *vocb)
         return ENOSYS;
     }
     /* reply with the same number of bytes the client sent room for, so an older (shorter) struct works */
-    if (dec.cmd == QCEL_CMD_RELEASE || dec.cmd == QCEL_CMD_CANCEL || dec.cmd == QCEL_CMD_SET_EVENT || dec.cmd == QCEL_CMD_TEST)
+    if (dec.cmd == QCEL_CMD_RELEASE || dec.cmd == QCEL_CMD_CANCEL || dec.cmd == QCEL_CMD_SET_EVENT || dec.cmd == QCEL_CMD_TEST ||
+        dec.cmd == QCEL_CMD_AT_RISK || dec.cmd == QCEL_CMD_SUBSCRIBE || dec.cmd == QCEL_CMD_PROFILE_SET || dec.cmd == QCEL_CMD_PROFILE_CLEAR)
         return reply(ctp, msg, 0);
     memcpy(data, &m, size);
     return reply(ctp, msg, size);

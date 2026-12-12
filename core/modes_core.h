@@ -3,14 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
-
-/* The accelerator configuration a mode selects. */
-typedef struct {
-    uint32_t clk_div;           /* clock divider: model time per cycle is clk_div / f_hz */
-    uint32_t queue_depth;       /* jobs the device may hold at once */
-    uint64_t max_job_cycles;    /* largest job the driver accepts (cycles at clk_div 1) */
-    uint64_t batch_window_ns;   /* the dispatcher may hold a job this long before feeding it */
-} qcel_cfg;
+#include "../lib/include/qcel/qcel.h" /* qcel_cfg */
 
 /* What the check needs to know about the device and the ceilings a configuration may not exceed. */
 typedef struct {
@@ -29,7 +22,7 @@ typedef struct {
     uint32_t prio;
     uint64_t period_ns, deadline_ns;   /* deadline_ns <= period_ns */
     uint64_t wcet_cycles;              /* worst-case job, in cycles at clk_div 1 */
-} qcel_contract;
+} qcel_contract_def;
 
 enum { QCEL_WHY_NONE = 0, QCEL_WHY_RANGE, QCEL_WHY_JOB_TOO_BIG, QCEL_WHY_MISS, QCEL_WHY_BAD_CONTRACT };
 
@@ -51,7 +44,7 @@ uint64_t qcel_cfg_blocking_ns(const qcel_env *env, const qcel_cfg *cfg);
    deadline (non-preemptive fixed priority, equal priority FIFO). Returns 0, QCEL_E_UNSCHED (a contract would
    miss, or a job exceeds the size cap), or QCEL_E_INVAL (bad configuration, environment or contract). w, if
    given, says why and names the contract. */
-int qcel_admit_check(const qcel_env *env, const qcel_contract *c, unsigned n, const qcel_cfg *cfg, qcel_admit_why *w);
+int qcel_admit_check(const qcel_env *env, const qcel_contract_def *c, unsigned n, const qcel_cfg *cfg, qcel_admit_why *w);
 
 /* Work counters for the simulator, for tests and diagnosis. */
 extern uint64_t qcel_refsim_events;     /* events run by the last qcel_refsim call */
@@ -59,7 +52,7 @@ extern uint64_t qcel_refsim_events;     /* events run by the last qcel_refsim ca
 #define QCEL_SIM_MAX_JOBS 20000u        /* contract jobs per run */
 
 /* Least common multiple of the contract periods, overflow-checked and capped: QCEL_E_2BIG if it exceeds cap_ns. */
-int qcel_hyperperiod_ns(const qcel_contract *c, unsigned n, uint64_t cap_ns, uint64_t *out);
+int qcel_hyperperiod_ns(const qcel_contract_def *c, unsigned n, uint64_t cap_ns, uint64_t *out);
 
 #define QCEL_MAX_STEPS 8
 
@@ -68,7 +61,7 @@ int qcel_hyperperiod_ns(const qcel_contract *c, unsigned n, uint64_t cap_ns, uin
    intermediate configuration is checked with qcel_admit_check; the plan is refused at the first step that
    would miss, with that step's reason. steps[0..*n_steps) are the configurations to apply in order (each
    differs from the one before in exactly one knob; the last equals b). */
-int qcel_plan_transition(const qcel_env *env, const qcel_contract *c, unsigned n, const qcel_cfg *a, const qcel_cfg *b,
+int qcel_plan_transition(const qcel_env *env, const qcel_contract_def *c, unsigned n, const qcel_cfg *a, const qcel_cfg *b,
                          qcel_cfg steps[QCEL_MAX_STEPS], unsigned *n_steps, qcel_admit_why *w);
 
 /* Reference simulator: runs the queue in model time with worst-case jobs over `horizon_ns`, against an adversarial
@@ -76,7 +69,7 @@ int qcel_plan_transition(const qcel_env *env, const qcel_contract *c, unsigned n
    for the whole batch window). phase_ns[i] shifts contract i's first release (NULL = all at 0). Fills worst_ns[i]
    (the worst response seen per contract; worst_ns may be NULL) and returns the number of deadline misses, or a
    negative QCEL_E_* code (QCEL_E_2BIG if the run would need too many jobs). */
-int qcel_refsim(const qcel_env *env, const qcel_contract *c, unsigned n, const qcel_cfg *cfg, const uint64_t *phase_ns,
+int qcel_refsim(const qcel_env *env, const qcel_contract_def *c, unsigned n, const qcel_cfg *cfg, const uint64_t *phase_ns,
                 uint64_t horizon_ns, uint64_t *worst_ns);
 
 #endif

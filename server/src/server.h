@@ -9,6 +9,7 @@
 #include "../../confine/manifest.h"
 #include "../../core/queue.h"
 #include "../../core/validator.h"
+#include "../../core/modes_core.h"
 
 #define QCEL_MAX_CTX 16
 #define QCEL_MAX_JOBS 128
@@ -34,7 +35,9 @@ struct qcel_sbuf {
 
 /* One per open() of /dev/qcel/N. */
 struct qcel_ctxrec {
-    uint8_t used, closing, has_event, killed;
+    uint8_t used, closing, has_event, killed, controller, ident_ok;
+    char type_name[48];       /* the client's security type, "" when there is no policy */
+    uint32_t type_id, uid;
     uint32_t id;
     pid_t pid;                 /* client process, for the fault log */
     unsigned nbufs, njobs, running;
@@ -53,12 +56,20 @@ struct qcel_jobrec {
     uint32_t buf[3], len[3];
     uint64_t off[3];
     uint32_t dims[6];
+    uint64_t eligible_ns;      /* earliest time the dispatcher may feed it (batch window) */
     uint64_t est, submit_cycles, start_cycles, cycles, wait_cycles, done_seq;
     uint32_t queue_jumps;
     uint16_t status;
     int has_waiter;
     rcvid_t waiter;
 };
+
+#define QCEL_MAX_PROFILES 8
+#define QCEL_MAX_SUBS 16
+
+struct qcel_contract_rec { uint8_t used; int ctx_slot; uint32_t id; qcel_contract_def c; };
+struct qcel_prof { uint8_t used; char type[48]; uint32_t mask; uint64_t max_job_cycles, batch_ns; char pool[96], variant[32], mode[32]; };
+struct qcel_sub { uint8_t used; int ctx_slot; uint32_t kind; struct sigevent ev; rcvid_t rcvid; };
 
 struct qcel_server {
     struct qcel_hw hw;
@@ -79,6 +90,18 @@ struct qcel_server {
     uint64_t next_job_id, imported_bytes, sg_busy;
     uint32_t next_buf_id, next_ctx_id;
     struct qcel_dmabuf sg;    /* scatter-gather tables, one set per in-flight slot */
+    /* accelerator modes */
+    qcel_cfg cfg, pending_cfg;   /* in force; waiting for a job boundary */
+    int has_pending, cfg_rc;
+    uint32_t generation;
+    qcel_env env;
+    struct qcel_contract_rec contracts[QCEL_MAX_CONTRACTS];
+    uint32_t next_contract_id;
+    struct qcel_prof profiles[QCEL_MAX_PROFILES];
+    struct qcel_sub subs[QCEL_MAX_SUBS];
+    unsigned thermal_hot, thermal_temp_mc, thermal_gen, thermal_seen;
+    void *secpol;                /* policy handle for naming client types, NULL without a policy */
+    pthread_cond_t cfgdone;
     pthread_t dispatcher, watchdog;
     uint64_t done_seq, kills, spurious;
     /* One-shot failure forcing for tests. Each applies to the next job of the context that armed it (slot + 1;
@@ -116,6 +139,30 @@ void qcel_stats_fill(struct qcel_server *s, qcel_stats_t *out);
 #ifdef QCEL_TEST_HOOKS
 int qcel_test_hook(struct qcel_server *s, int slot, uint32_t kind, uint64_t arg);
 #endif
+
+/* modes.c (QNX only). Lock held unless noted. */
+void qcel_modes_init(struct qcel_server *s);                        /* before the dispatcher starts */
+void qcel_ctx_identity(struct qcel_server *s, int slot, uint32_t type_id, uint32_t uid);  /* takes the lock */
+void qcel_cfg_fill_locked(struct qcel_server *s, qcel_config_t *out);
+uint64_t qcel_eff_max_job(struct qcel_server *s, int ctx_slot);      /* the cap that applies to this client */
+uint64_t qcel_eff_batch_ns(struct qcel_server *s, int ctx_slot);
+int qcel_cfg_request(struct qcel_server *s, const qcel_cfg *want, qcel_config_t *now); /* takes the lock; blocks until applied */
+void qcel_cfg_fill(struct qcel_server *s, qcel_config_t *out);       /* takes the lock */
+void qcel_cfg_apply_pending(struct qcel_server *s);                  /* dispatcher: device idle */
+int qcel_admit_cfg(struct qcel_server *s, const qcel_cfg *c, qcel_admit_t *out);       /* takes the lock */
+int qcel_contract_op(struct qcel_server *s, int slot, int prio, qcel_contract_t *c);   /* takes the lock */
+void qcel_contracts_drop_ctx(struct qcel_server *s, int slot);
+int qcel_shed_best_effort(struct qcel_server *s, uint32_t *count);   /* takes the lock (jobs.c) */
+int qcel_at_risk_raise(struct qcel_server *s, const char *text);     /* takes the lock */
+int qcel_subscribe_op(struct qcel_server *s, int slot, rcvid_t rcvid, uint32_t kind, const void *ev64);
+void qcel_subs_drop_ctx(struct qcel_server *s, int slot);
+void qcel_thermal_event(struct qcel_server *s);                      /* THERMAL interrupt */
+void qcel_thermal_fill(struct qcel_server *s, qcel_thermal_t *out);  /* takes the lock */
+int qcel_profile_set_op(struct qcel_server *s, const qcel_profile_t *p);               /* takes the lock */
+void qcel_profile_clear_op(struct qcel_server *s);                                     /* takes the lock */
+uint64_t qcel_now_ns(void);
+void qcel_deliver_kind(struct qcel_server *s, uint32_t kind);        /* pulse to every subscriber of this kind */
+void qcel_shed_job(struct qcel_server *s, struct qcel_jobrec *j);    /* queued job -> QCEL_E_SHED (jobs.c) */
 
 /* Confinement hooks (smmu.c). Called with the lock held; all are no-ops when the window is off. */
 int qcel_hook_map(struct qcel_server *s, const struct qcel_sbuf *b);      /* import: open-contexts maps the buffer */

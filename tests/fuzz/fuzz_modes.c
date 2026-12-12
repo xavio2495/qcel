@@ -8,7 +8,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     qcel_env e;
     qcel_cfg a, b, steps[QCEL_MAX_STEPS];
-    qcel_contract c[QCEL_MAX_CONTRACTS];
+    qcel_contract_def c[QCEL_MAX_CONTRACTS];
     qcel_admit_why w;
     uint64_t h;
     unsigned n, ns;

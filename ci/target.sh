@@ -12,7 +12,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 need_simnpu_qemu
 export QNX_VM_DIR=${QNX_VM_DIR:-$QCEL_VM_ROOT/qcel-target}
 export QEMU_BIN=$QEMU_SIMNPU
-export QEMU_EXTRA="-device simnpu,fault-inject=on"
+export QEMU_EXTRA="-device simnpu,fault-inject=on,thermal=on"
 [ -x "$QEMU_BIN" ] || { echo "TARGET setup: FAIL no simnpu QEMU at $QEMU_BIN"; exit 2; }
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
@@ -54,6 +54,9 @@ checks=(
   "irq-storm-bounded-and-counted|/proc/boot/qcel-server & sleep 2; /proc/boot/m7_storm; rc=\$?; slay -f qcel-server; exit \$rc"
   "h7-handle-replay-and-guess-refused|/proc/boot/qcel-server & sleep 2; /proc/boot/m7_replay; rc=\$?; slay -f qcel-server; exit \$rc"
   "h7-shm-handle-facts|/proc/boot/m7_handles"
+  "m8-knobs-contracts-shed-subscriptions|/proc/boot/qcel-server --manifest /proc/boot/m8_modes.manifest & sleep 2; /proc/boot/m8_modes; rc=\$?; slay -f qcel-server; exit \$rc"
+  "m8-controller-only|/proc/boot/qcel-server --manifest /proc/boot/m8_modes.manifest & sleep 2; on -u 1234 /proc/boot/m8_modes eperm; rc=\$?; slay -f qcel-server; exit \$rc"
+  "m8-thermal-pulse-per-edge|/proc/boot/qcel-server --manifest /proc/boot/m8_modes.manifest & sleep 2; /proc/boot/m8_thermal; rc=\$?; slay -f qcel-server; exit \$rc"
   "m5-priority-10-vs-40-bound|/proc/boot/qcel-server & sleep 2; /proc/boot/m3_load 10000 10 8 wait low & p=\$!; /proc/boot/m3_load 10000 40 8 wait high; r1=\$?; wait \$p; r2=\$?; slay -f qcel-server; exit \$((r1|r2))"
   "x2-msi-vectors-stable|/proc/boot/x2_msi_stability detach"
   "x2-ranges-single-call|/proc/boot/x2_ranges"

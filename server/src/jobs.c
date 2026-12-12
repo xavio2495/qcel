@@ -100,6 +100,8 @@ void qcel_ctx_close(struct qcel_server *s, int slot)
     if (c) {
         c->closing = 1;
         c->has_event = 0;
+        qcel_contracts_drop_ctx(s, slot);
+        qcel_subs_drop_ctx(s, slot);
         for (i = 0; i < QCEL_MAX_JOBS; i++) {
             struct qcel_jobrec *j = &s->jobs[i];
             if (j->state == J_FREE || j->ctx_slot != slot) continue;
@@ -284,7 +286,7 @@ int qcel_job_submit(struct qcel_server *s, int slot, int prio, const qcel_submit
     for (i = 0; i < QCEL_MAX_JOBS; i++) if (s->jobs[i].state == J_FREE) { j = &s->jobs[i]; break; }
     if (!j) { rc = EAGAIN; goto out; }
 
-    v = qcel_validate_submit(&s->bufs, c->id, &cs, &s->dev.cost, s->mf.max_job_cycles, est);
+    v = qcel_validate_submit(&s->bufs, c->id, &cs, &s->dev.cost, qcel_eff_max_job(s, slot), est);
     if (v != QCEL_OK) { rc = qcel_err_to_errno(v); goto out; }
     for (i = 0; i < 3; i++) { /* every operand must fit in a scatter-gather table */
         const qcel_ref *r = i == 0 ? &cs.in : i == 1 ? &cs.wt : &cs.out;
@@ -302,6 +304,7 @@ int qcel_job_submit(struct qcel_server *s, int slot, int prio, const qcel_submit
     j->len[0] = cs.in.len; j->len[1] = cs.wt.len; j->len[2] = cs.out.len;
     for (i = 0; i < 6; i++) j->dims[i] = cs.d[i];
     j->est = *est;
+    j->eligible_ns = qcel_now_ns() + qcel_eff_batch_ns(s, slot);
     j->submit_cycles = s->dev.ops->read_cycles(&s->dev);
     for (i = 0; i < 3; i++) {
         int bs;
@@ -396,9 +399,9 @@ int qcel_ctx_set_event(struct qcel_server *s, int slot, rcvid_t rcvid, const str
 /* ---- dispatch and completion ---- */
 
 /* Hands the next queued job to the device. Lock held. */
-static void feed(struct qcel_server *s)
+static void feed(struct qcel_server *s, struct qcel_jobrec *j)
 {
-    struct qcel_jobrec *j = (struct qcel_jobrec *)qcel_queue_pop(&s->queue); /* node is the first member */
+    (void)qcel_queue_cancel(&s->queue, &j->node); /* off the queue; the caller chose it */
     struct qcel_desc d;
     uint32_t devid;
     unsigned i, slot = 0;
@@ -464,24 +467,54 @@ static void feed(struct qcel_server *s)
     s->ctx[j->ctx_slot].running++;
 }
 
+/* The next job to feed: the highest-priority one whose batch window has passed (FIFO among equals). If none is
+   eligible yet, *wake_ns says when the earliest becomes so. */
+static struct qcel_jobrec *pick(struct qcel_server *s, uint64_t now, uint64_t *wake_ns)
+{
+    struct qcel_jobrec *best = NULL;
+    unsigned i;
+    *wake_ns = UINT64_MAX;
+    for (i = 0; i < QCEL_MAX_JOBS; i++) {
+        struct qcel_jobrec *j = &s->jobs[i];
+        if (j->state != J_QUEUED) continue;
+        if (j->eligible_ns > now) { if (j->eligible_ns < *wake_ns) *wake_ns = j->eligible_ns; continue; }
+        if (!best || j->prio > best->prio || (j->prio == best->prio && j->id < best->id)) best = j;
+    }
+    return best;
+}
+
 static void *dispatcher(void *arg)
 {
     struct qcel_server *s = arg;
     pthread_mutex_lock(&s->lock);
     for (;;) {
-        for (;;) {
-            const struct qcel_jobrec *head;
-            if (!(s->queue.count && s->dev.jobs.n < s->dev.jobs.limit) || s->test_fault_running) { pthread_cond_wait(&s->kick, &s->lock); continue; }
-            head = (const struct qcel_jobrec *)qcel_queue_peek(&s->queue);
-            /* a device fault armed for this job must start with the device idle, or the fault would land on an
-               earlier job from another client */
-            if (s->test_fault_slot1 && s->test_fault_slot1 == (unsigned)head->ctx_slot + 1 && s->dev.jobs.n > 0) {
-                pthread_cond_wait(&s->kick, &s->lock);
-                continue;
-            }
-            break;
+        struct qcel_jobrec *j;
+        uint64_t now, wake;
+        if (s->has_pending) { /* a new configuration takes effect with the device between jobs: drain, then switch */
+            if (s->dev.jobs.n == 0) qcel_cfg_apply_pending(s);
+            else pthread_cond_wait(&s->kick, &s->lock);
+            continue;
         }
-        feed(s);
+        if (!(s->queue.count && s->dev.jobs.n < s->dev.jobs.limit) || s->test_fault_running) { pthread_cond_wait(&s->kick, &s->lock); continue; }
+        now = qcel_now_ns();
+        j = pick(s, now, &wake);
+        if (!j) { /* everything queued is still inside its batch window: sleep until the earliest ends (or something changes) */
+            struct timespec abs;
+            uint64_t delta = wake - now;
+            clock_gettime(CLOCK_REALTIME, &abs);
+            abs.tv_sec += (time_t)(delta / 1000000000ull);
+            abs.tv_nsec += (long)(delta % 1000000000ull);
+            if (abs.tv_nsec >= 1000000000L) { abs.tv_sec++; abs.tv_nsec -= 1000000000L; }
+            (void)pthread_cond_timedwait(&s->kick, &s->lock, &abs);
+            continue;
+        }
+        /* a device fault armed for this job must start with the device idle, or the fault would land on an
+           earlier job from another client */
+        if (s->test_fault_slot1 && s->test_fault_slot1 == (unsigned)j->ctx_slot + 1 && s->dev.jobs.n > 0) {
+            pthread_cond_wait(&s->kick, &s->lock);
+            continue;
+        }
+        feed(s, j);
         retune(s);
     }
     return NULL;
@@ -549,6 +582,7 @@ void qcel_on_irq(void *arg, int vector)
             qcel_log(SLOG2_ERROR, "completion for unknown job slot %u ignored", ctx[i]);
         }
     }
+    if (vector == 2) qcel_thermal_event(s);
     if (s->dev.faults != faults_before)
         qcel_log(SLOG2_ERROR, "device fault on vector %d: device reset, %d jobs completed with an error status", vector, n);
     pthread_cond_broadcast(&s->done);
@@ -649,6 +683,35 @@ int qcel_test_hook(struct qcel_server *s, int slot, uint32_t kind, uint64_t arg)
     return rc;
 }
 #endif
+
+/* Queued -> dropped with QCEL_E_SHED. Lock held. */
+void qcel_shed_job(struct qcel_server *s, struct qcel_jobrec *j)
+{
+    if (j->state != J_QUEUED) return;
+    (void)qcel_queue_cancel(&s->queue, &j->node);
+    finish_off_device(s, j, QCEL_E_SHED, s->dev.ops->read_cycles(&s->dev));
+}
+
+/* Drops every queued job of a context that holds no contract: best-effort work. */
+int qcel_shed_best_effort(struct qcel_server *s, uint32_t *count)
+{
+    unsigned i, k;
+    uint32_t n = 0;
+    pthread_mutex_lock(&s->lock);
+    for (i = 0; i < QCEL_MAX_JOBS; i++) {
+        struct qcel_jobrec *j = &s->jobs[i];
+        int holder = 0;
+        if (j->state != J_QUEUED) continue;
+        for (k = 0; k < QCEL_MAX_CONTRACTS; k++) if (s->contracts[k].used && s->contracts[k].ctx_slot == j->ctx_slot) holder = 1;
+        if (holder) continue;
+        qcel_shed_job(s, j);
+        n++;
+    }
+    if (n) { retune(s); qcel_log(SLOG2_WARNING, "shed %u queued best-effort jobs", n); }
+    pthread_mutex_unlock(&s->lock);
+    *count = n;
+    return 0;
+}
 
 /* ---- watchdog ---- */
 

@@ -1,0 +1,16 @@
+[device]
+pci = "1234:11f0"
+bars = [0]
+irq = "msi:0-2"
+path = "/dev/qcel/0"
+[dma]
+pool = "/memory/below4G/ram/below1G"
+window = "4M"
+confine = "open-contexts"
+[accel]
+max_job_cycles = 2_000_000
+queue_depth = 4
+ist_priority = 200
+[security]
+controller_uid = 0
+secpol_type = "qcel_drv_t"

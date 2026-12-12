@@ -55,6 +55,13 @@ static const struct { const char *from, *to; int code; unsigned line; } bad[] = 
     { "bars = [0, 2]", "bars = [0, 2]\nmode = \"0689\"", QCEL_MF_E_VALUE, 5 },
     { "bars = [0, 2]", "bars = [0, 2]\ngid = 4294967296", QCEL_MF_E_VALUE, 5 },
     { "bars = [0, 2]", "bars = [0, 2]\ngid = -1", QCEL_MF_E_NUM, 5 },
+    { "abilities   = []", "abilities   = []\ncontroller_type = \"qcel_modes_t\"\ncontroller_uid = 0", QCEL_MF_OK, 0 },
+    { "abilities   = []", "abilities   = []\ncontroller_type = \"1bad\"", QCEL_MF_E_VALUE, 20 },
+    { "abilities   = []", "abilities   = []\ncontroller_uid = 4294967296", QCEL_MF_E_VALUE, 20 },
+    { "abilities   = []", "abilities   = []\ncontroller_uid = 5\ncontroller_uid = 6", QCEL_MF_E_DUP, 21 },
+    { "queue_depth    = 1", "queue_depth    = 1\nf_nominal_hz = 2_000_000_000", QCEL_MF_OK, 0 },
+    { "queue_depth    = 1", "queue_depth    = 1\nf_nominal_hz = 10", QCEL_MF_E_VALUE, 15 },
+    { "queue_depth    = 1", "queue_depth    = 1\nf_nominal_hz = 20000000000", QCEL_MF_E_VALUE, 15 },
     { "bars = [0, 2]", "bars = [0, 0]", QCEL_MF_E_LIST, 4 },
     { "bars = [0, 2]", "bars = [6]", QCEL_MF_E_VALUE, 4 },
     { "bars = [0, 2]", "bars = []", QCEL_MF_E_VALUE, 4 },
@@ -180,7 +187,7 @@ int main(void)
     CHECK(m.n_bars == 2 && m.bars[1] == 2 && m.irq_first == 0 && m.irq_count == 3);
     CHECK(m.dma_window == 64u << 20 && !m.strict && m.max_job_cycles == 2000000 && m.queue_depth == 1);
     CHECK(m.ist_priority == 200 && m.n_modes == 3 && !strcmp(m.modes[2], "deadline-first") && !strcmp(m.path, "/dev/qcel/0"));
-    CHECK(!strcmp(m.secpol_type, "qcel_drv_t") && m.n_abilities == 0 && m.mode == 0660 && m.gid == 0);
+    CHECK(!strcmp(m.secpol_type, "qcel_drv_t") && m.n_abilities == 0 && m.mode == 0660 && m.gid == 0 && m.f_nominal_hz == 1000000000ull && !m.has_controller_uid && !m.controller_type[0]);
 
     for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
         int rc = with(bad[i].from, bad[i].to, &line);
