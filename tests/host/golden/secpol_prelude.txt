@@ -1,3 +1,5 @@
 # Types the image policy already declares and the driver fragment refers to (prelude for the standalone compile check).
 type slogger_t;
 type pci_server_t;
+type smmuman_t;
+ability smmu/attach allow { root };

@@ -243,6 +243,7 @@ static int set_value(qcel_manifest *m, int key, const char *p)
         rc = parse_str(&p, tmp, sizeof tmp); if (rc) return rc;
         if (!strcmp(tmp, "strict")) m->strict = 1;
         else if (!strcmp(tmp, "open-contexts")) m->strict = 0;
+        else if (!strcmp(tmp, "none")) m->confine_none = 1;
         else return QCEL_MF_E_VALUE;
         break;
     case K_MAXJOB:

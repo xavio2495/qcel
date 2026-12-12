@@ -43,6 +43,7 @@ typedef struct {
     char dma_pool[QCEL_MF_PATH_LEN];
     uint64_t dma_window;      /* bytes */
     uint8_t strict;           /* confine = "strict" */
+    uint8_t confine_none;     /* confine = "none": no IOMMU window; the driver then needs no smmu ability */
 
     uint8_t has_accel;
     uint64_t max_job_cycles;
