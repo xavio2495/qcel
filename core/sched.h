@@ -28,5 +28,8 @@ typedef struct {
    arithmetic overflows or the iteration bound is hit; QCEL_E_INVAL for NULL,
    i >= n, n > QCEL_RTA_MAX_TASKS, or zero cost or period. */
 int qcel_response_time(const qcel_task *ts, unsigned n, unsigned i, uint64_t *r_out);
+/* The same with the blocking term given by the caller (it need not come from the task set: a device with a
+   queue holds up to depth jobs of any priority ahead of a new one). */
+int qcel_response_time_b(const qcel_task *ts, unsigned n, unsigned i, uint64_t blocking, uint64_t *r_out);
 
 #endif
