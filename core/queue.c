@@ -56,3 +56,16 @@ qcel_qnode *qcel_queue_pop(qcel_queue *q)
     }
     return NULL;
 }
+
+int qcel_queue_peek_prio(const qcel_queue *q, uint8_t *prio)
+{
+    int w, b;
+    for (w = QCEL_PRIO_LEVELS / 64 - 1; w >= 0; w--) {
+        if (!q->map[w]) continue;
+        b = 63;
+        while (!(q->map[w] >> b & 1)) b--;
+        *prio = (uint8_t)(w * 64 + b);
+        return 0;
+    }
+    return -1;
+}

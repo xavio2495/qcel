@@ -37,7 +37,7 @@ QCEL_STATIC_ASSERT(hdr_size, sizeof(qcel_hdr) == 8);
 typedef struct {
     qcel_hdr hdr;
     uint16_t driver_major, driver_minor;
-    uint32_t reserved;
+    uint32_t server_pid;          /* the pid to name in shm_create_handle() */
 } qcel_version_t;
 
 typedef struct {
@@ -57,11 +57,10 @@ typedef struct {
 
 typedef struct {
     qcel_hdr hdr;
-    int32_t shm_fd;               /* in */
-    uint32_t flags;               /* in */
-    uint64_t size;                /* in */
+    uint64_t shm_handle;          /* in: from shm_create_handle() naming the server */
+    uint64_t size;                /* in: bytes, a multiple of the page size */
+    uint32_t flags;               /* in: zero */
     uint32_t buf_id;              /* out */
-    uint32_t reserved;
 } qcel_import_t;
 
 typedef struct {
@@ -91,12 +90,15 @@ typedef struct {
 typedef struct {
     qcel_hdr hdr;
     uint64_t job_id;              /* in */
-    uint64_t timeout_ns;          /* in; 0 means wait forever */
+    uint64_t timeout_ns;          /* in; must be 0: bound the wait with TimerTimeout instead */
     uint16_t status;              /* out: QCEL_E_* completion status */
     uint16_t reserved0;
     uint32_t reserved1;
-    uint64_t cycles;              /* out */
+    uint64_t cycles;              /* out: device cycles the job ran */
+    uint64_t wait_cycles;         /* out: device cycles from accept to completion */
 } qcel_wait_t;
+
+enum { QCEL_JOB_UNKNOWN = 0, QCEL_JOB_QUEUED = 1, QCEL_JOB_RUNNING = 2, QCEL_JOB_DONE = 3 };
 
 typedef struct {
     qcel_hdr hdr;
@@ -115,8 +117,9 @@ QCEL_STATIC_ASSERT(caps_size, sizeof(qcel_caps_t) == 64);
 QCEL_STATIC_ASSERT(import_size, sizeof(qcel_import_t) == 32);
 QCEL_STATIC_ASSERT(release_size, sizeof(qcel_release_t) == 16);
 QCEL_STATIC_ASSERT(submit_size, sizeof(qcel_submit_t) == 104);
-QCEL_STATIC_ASSERT(wait_size, sizeof(qcel_wait_t) == 40);
+QCEL_STATIC_ASSERT(wait_size, sizeof(qcel_wait_t) == 48);
 QCEL_STATIC_ASSERT(poll_size, sizeof(qcel_poll_t) == 24);
+QCEL_STATIC_ASSERT(import_off, offsetof(qcel_import_t, buf_id) == 28);
 QCEL_STATIC_ASSERT(cancel_size, sizeof(qcel_cancel_t) == 16);
 QCEL_STATIC_ASSERT(submit_dims_off, offsetof(qcel_submit_t, dims) == 64);
 QCEL_STATIC_ASSERT(submit_job_off, offsetof(qcel_submit_t, job_id) == 88);
@@ -160,6 +163,24 @@ QCEL_STATIC_ASSERT(cancel_fits, sizeof(qcel_cancel_t) < 16384);
 #ifdef __QNX__
 /* Payload is the client's struct sigevent, registered with MsgRegisterEvent. */
 #define DCMD_QCEL_SET_EVENT QCEL_DIO_IN(0xC8, struct sigevent)
+#endif
+
+#ifdef __QNX__
+#include <sys/siginfo.h>
+
+/* Client library (lib/libqcel.c). Every call returns 0 or an errno value. */
+int qcel_open(const char *path, int *fd);
+int qcel_version(int fd, qcel_version_t *out);
+int qcel_caps(int fd, qcel_caps_t *out);
+/* Grants the shared-memory object shm_fd (size bytes) to the server. */
+int qcel_import(int fd, int shm_fd, uint64_t size, uint32_t *buf_id);
+int qcel_release(int fd, uint32_t buf_id);
+int qcel_submit(int fd, qcel_submit_t *req);
+int qcel_wait(int fd, uint64_t job_id, qcel_wait_t *out);
+int qcel_poll(int fd, uint64_t job_id, uint32_t *state);
+int qcel_cancel(int fd, uint64_t job_id);
+/* ev must already be registered with MsgRegisterEvent(ev, fd). */
+int qcel_set_event(int fd, const struct sigevent *ev);
 #endif
 
 #ifdef __cplusplus

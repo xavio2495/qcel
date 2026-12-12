@@ -8,7 +8,7 @@
 enum { R_ID = 0x000, R_CAPS = 0x008, R_CTRL = 0x010, R_STATUS = 0x014, R_RING_LO = 0x020, R_RING_HI = 0x024,
        R_RING_SIZE = 0x028, R_DOORBELL = 0x02c, R_HEAD = 0x030, R_CQ_LO = 0x034, R_CQ_HI = 0x038,
        R_CQ_TAIL = 0x03c, R_IRQ_STATUS = 0x040, R_IRQ_MASK = 0x044, R_IRQ_ACK = 0x048,
-       R_CLK_DIV = 0x060, R_COST_MACS = 0x080, R_COST_DMA = 0x084, R_COST_OVH = 0x088, R_SRAM = 0x08c,
+       R_CYCLES_LO = 0x050, R_CYCLES_HI = 0x054, R_CLK_DIV = 0x060, R_COST_MACS = 0x080, R_COST_DMA = 0x084, R_COST_OVH = 0x088, R_SRAM = 0x08c,
        R_COST_REFETCH = 0x090, R_MAX_TENSOR = 0x094, R_MAX_DIM = 0x098, R_MAX_MACS_LO = 0x0a0, R_MAX_MACS_HI = 0x0a4 };
 #define SNPU_MAGIC 0x53504e55u
 #define CTRL_ENABLE 1u
@@ -31,6 +31,7 @@ static int s_probe(struct qcel_dev *d)
     if (!d->bar0 || d->bar0_len < 0x100) return -EINVAL;
     if (rd(d, R_ID) != SNPU_MAGIC) return -ENODEV;
     caps = rd(d, R_CAPS);
+    d->dma_mask_bits = 64;
     d->cost.macs_per_cycle = rd(d, R_COST_MACS);
     d->cost.dma_bytes_per_cycle = rd(d, R_COST_DMA);
     d->cost.job_overhead = rd(d, R_COST_OVH);
@@ -116,7 +117,15 @@ static int s_knob(struct qcel_dev *d, enum qcel_knob k, uint32_t v)
 
 static uint64_t s_est(const struct qcel_dev *d, const qcel_job *j) { return qcel_estimate_cycles(&d->cost, j); }
 
-const struct qcel_dev_ops qcel_simnpu_ops = { s_probe, s_init_rings, s_submit, s_drain, s_reset, s_knob, s_est };
+static uint64_t s_cycles(struct qcel_dev *d)
+{
+    uint32_t hi, lo, hi2;
+    hi = rd(d, R_CYCLES_HI);
+    do { hi2 = hi; lo = rd(d, R_CYCLES_LO); hi = rd(d, R_CYCLES_HI); } while (hi != hi2);
+    return (uint64_t)hi << 32 | lo;
+}
+
+const struct qcel_dev_ops qcel_simnpu_ops = { s_probe, s_init_rings, s_submit, s_drain, s_reset, s_knob, s_est, s_cycles };
 
 size_t qcel_simnpu_priv_size(void) { return sizeof(struct snpu); }
 

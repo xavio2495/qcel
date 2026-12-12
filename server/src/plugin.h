@@ -43,6 +43,7 @@ struct qcel_dev_ops {
     int (*reset)(struct qcel_dev *);
     int (*set_knob)(struct qcel_dev *, enum qcel_knob, uint32_t);
     uint64_t (*estimate_cycles)(const struct qcel_dev *, const qcel_job *);
+    uint64_t (*read_cycles)(struct qcel_dev *);  /* device cycle counter */
 };
 
 struct qcel_dev {
@@ -54,6 +55,7 @@ struct qcel_dev {
     void *ring_va, *cq_va;
     uint32_t ring_size;         /* entries, power of two */
     qcel_cost_params cost;      /* filled by probe */
+    unsigned dma_mask_bits;     /* address bits the device can drive; set by probe */
     qcel_jobtab jobs;
     unsigned faults;            /* device misbehaviours seen, each followed by a reset */
 };

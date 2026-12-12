@@ -51,6 +51,12 @@ int main(void)
             CHECK((r == 0) == j[i].in_ref);
             if (r == 0) { j[i].in_ref = 0; ref_count--; cancels++; }
         }
+        {   /* highest queued priority always matches the reference */
+            job *top = ref_pop(j, 0);
+            uint8_t pk = 0;
+            CHECK((qcel_queue_peek_prio(&q, &pk) == 0) == (top != NULL));
+            if (top) CHECK(pk == top->prio);
+        }
         CHECK(q.count == ref_count);
     }
     CHECK(pops > 1000 && cancels > 1000);

@@ -42,6 +42,8 @@ typedef struct {
 
 void qcel_bufs_init(qcel_bufs *t);
 int qcel_bufs_add(qcel_bufs *t, uint32_t id, uint32_t ctx, uint64_t size);
+/* Table slot of a live buffer, or -1. */
+int qcel_bufs_slot(const qcel_bufs *t, uint32_t id);
 int qcel_bufs_remove(qcel_bufs *t, uint32_t id, uint32_t ctx);
 
 /* Checks a submit from context `ctx` against its buffers, shape and cap.
