@@ -17,6 +17,12 @@ if [ "${1:-}" != fast ]; then step "fuzz smoke"; make -s fuzz-smoke >/dev/null 2
 step "cppcheck";              make -s cppcheck >/dev/null 2>&1 || bad "cppcheck"
 make -s clean >/dev/null
 
+# X3: the golden secpol fragment must compile with the SDP's policy compiler (local only: needs the SDP)
+if command -v secpolcompile >/dev/null 2>&1; then
+  step "X3 golden secpol compiles"
+  t=$(mktemp -d); secpolcompile -o "$t/p.bin" tests/host/golden/secpol_*.txt >/dev/null 2>"$t/e" || { cat "$t/e"; bad "golden secpol does not compile"; }; rm -rf "$t"
+fi
+
 # T4: tests assert orderings, counts and refusals, never wall-clock thresholds.
 step "T4 no timing assertions"
 if grep -rnE '(CHECK|assert|EXPECT|ASSERT)[A-Z_]*\(.*(clock_gettime|gettimeofday|\btime\(|elapsed|_(ns|us|ms)\b|(usec|msec|nsec)s?\b)' \
