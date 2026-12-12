@@ -18,6 +18,9 @@ typedef struct {
 } qcel_task;
 
 #define QCEL_RTA_MAX_TASKS 64
+/* Work counter: fixed-point iterations run so far (each is one pass over the task set). Per search it is
+   bounded by 256, and a search that has not converged by then is reported as unschedulable. */
+extern uint64_t qcel_rta_iterations;
 
 /* Non-preemptive fixed-priority response time of task i:
    R = C_i + B_i + sum over higher-priority j of ceil(R / T_j) * C_j,
@@ -28,5 +31,8 @@ typedef struct {
    arithmetic overflows or the iteration bound is hit; QCEL_E_INVAL for NULL,
    i >= n, n > QCEL_RTA_MAX_TASKS, or zero cost or period. */
 int qcel_response_time(const qcel_task *ts, unsigned n, unsigned i, uint64_t *r_out);
+/* The same with the blocking term given by the caller (it need not come from the task set: a device with a
+   queue holds up to depth jobs of any priority ahead of a new one). */
+int qcel_response_time_b(const qcel_task *ts, unsigned n, unsigned i, uint64_t blocking, uint64_t *r_out);
 
 #endif
