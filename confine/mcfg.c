@@ -24,7 +24,11 @@ int qcel_mcfg_ecam(const uint8_t *tbl, size_t len, uint8_t bus, uint64_t *base)
         uint64_t b = rd64(tbl + i);
         unsigned seg = tbl[i + 8] | (unsigned)tbl[i + 9] << 8, first = tbl[i + 10], last = tbl[i + 11];
         if (seg != 0 || bus < first || bus > last) continue;
-        if (b < ((uint64_t)first << 20)) return QCEL_MCFG_E_TABLE;
+        /* The entry's window covers buses first..last at 1 MiB each; it must be 1 MiB aligned, start at or
+           above bus first's offset, and end below 2^64 (a table that wraps is corrupt, not usable). */
+        if (b % (1u << 20) || b < ((uint64_t)first << 20) ||
+            b > UINT64_MAX - (((uint64_t)(last - first) + 1) << 20) + 1)
+            return QCEL_MCFG_E_TABLE;
         *base = b - ((uint64_t)first << 20);
         return QCEL_MCFG_OK;
     }

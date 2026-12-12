@@ -46,6 +46,17 @@ int main(void)
     memcpy(t, "XCFG", 4);
     CHECK(qcel_mcfg_ecam(t, len, 0, &base) == QCEL_MCFG_E_TABLE);
     CHECK(qcel_mcfg_ecam(NULL, 0, 0, &base) == QCEL_MCFG_E_ARG && qcel_mcfg_ecam(t, len, 0, NULL) == QCEL_MCFG_E_ARG);
+    {   /* a window that wraps past 2^64, or a misaligned base, is a corrupt table (found by fuzzing) */
+        const uint64_t top[1][4] = { { 0xfffffffffff00000ull, 0, 0, 1 } };   /* buses 0..1 need 2 MiB */
+        const uint64_t edge[1][4] = { { 0xfffffffffff00000ull, 0, 0, 0 } };  /* exactly 1 MiB: fits */
+        const uint64_t odd[1][4] = { { 0xb0001000ull, 0, 0, 255 } };
+        len = build(t, 1, top);
+        CHECK(qcel_mcfg_ecam(t, len, 0, &base) == QCEL_MCFG_E_TABLE);
+        len = build(t, 1, edge);
+        CHECK(qcel_mcfg_ecam(t, len, 0, &base) == QCEL_MCFG_OK && base == 0xfffffffffff00000ull);
+        len = build(t, 1, odd);
+        CHECK(qcel_mcfg_ecam(t, len, 0, &base) == QCEL_MCFG_E_TABLE);
+    }
     {   /* first bus beyond what the base can hold would underflow */
         const uint64_t low[1][4] = { { 0x100000ull, 0, 5, 9 } };
         len = build(t, 1, low);
