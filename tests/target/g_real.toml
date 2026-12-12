@@ -1,0 +1,18 @@
+# Mode file for the end-to-end checks against the real server: the built-in modes, plus the policy.
+[mode.lab]
+accel.clk_div = 2
+accel.queue_depth = 2
+accel.max_job_cycles = 1_000_000
+
+[profile.uid_0.deadline-first]
+accel.max_job_cycles = 400_000
+
+[policy]
+default = "balanced"
+dwell = 1
+rate.max = 20
+rate.window = 20
+operator.uid = 0
+thermal.enter = 70000
+thermal.exit = 60000
+thermal.mode = "quiet"
