@@ -1,0 +1,7 @@
+[profile.ctl_t.lab]
+accel.max_job_cycles = 50_000
+accel.batch_window = "400us"
+
+[profile.cam_t.wide]
+accel.max_job_cycles = 1_000_000
+accel.batch_window = "0"

@@ -1,0 +1,13 @@
+Dec 12 20:24:35.001  qcel.1  server  0  start: ring 64 entries
+Dec 12 20:24:35.002  qcel.1  server  0  admission seq=1 kind=start f_hz=1000000000 overhead=200 depth_max=4 job_max=2000000 clk_max=8
+Dec 12 20:24:35.100  qcel.1  server  0  admission seq=2 kind=contract result=accepted name=ctl-loop prio=50 period_us=10000 deadline_us=10000 wcet=2000
+Dec 12 20:24:35.101  qcel.1  server  0  import: buffer 1, 4096 bytes in 1 extent(s)
+Dec 12 20:24:35.200  qcel.1  server  0  admission seq=3 kind=contract result=refused name=too-tight prio=60 period_us=1000 deadline_us=1000 wcet=1000 why="contract too-tight (period 1000 us) would miss: worst-case response exceeds its deadline of 1000 us"
+Dec 12 20:24:35.300  qcel.1  server  0  admission seq=4 kind=admit result=refused clk=1 depth=4 max=2000000 batch_ns=5000000 contract=ctl-loop why="contract ctl-loop (period 10000 us) would miss: worst-case response exceeds its deadline of 10000 us"
+Dec 12 20:24:35.400  qcel.1  server  0  admission seq=5 kind=config gen=2 clk=4 depth=1 max=50000 batch_ns=400000 blocking_cycles=50200
+Dec 12 20:24:35.500  qcel.1  server  0  admission seq=6 kind=shed count=8
+Dec 12 20:24:35.600  qcel.1  server  0  admission seq=7 kind=at_risk text="contract ctl-loop would miss"
+Dec 12 20:24:35.700  qcel.1  server  0  admission seq=8 kind=thermal state=hot
+Dec 12 20:24:35.800  qcel.1  server  0  admission seq=9 kind=profile_set type=ctl_t mode=lab mask=3
+Dec 12 20:24:35.900  qcel.1  server  0  admission seq=10 kind=contract result=accepted name=camera prio=40 period_us=33000 deadline_us=33000 wcet=20000
+Dec 12 20:24:36.000  qcel.1  server  0  admission seq=11 kind=contract_drop name=camera

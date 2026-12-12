@@ -1,0 +1,56 @@
+qcel safety case: degraded modes
+format: 1
+signed profile set version: 5 (signature verified before this document was produced)
+== environment ==
+nominal clock hz: 1000000000
+ring overhead cycles: 200
+queue depth ceiling: 4
+max job ceiling cycles: 2000000
+clock divider ceiling: 8
+== contracts ==
+contract ctl-loop priority 50 period_us 10000 deadline_us 10000 wcet_cycles 2000
+contracts in force: 1
+== modes ==
+mode balanced (built in): clk_div 2 queue_depth 2 max_job_cycles 2000000 batch_window_ns 1000000
+  admission: accepted
+mode deadline-first (built in): clk_div 1 queue_depth 1 max_job_cycles 500000 batch_window_ns 0
+  admission: accepted
+mode lab: clk_div 4 queue_depth 1 max_job_cycles 50000 batch_window_ns 400000
+  admission: accepted
+mode max-throughput (built in): clk_div 1 queue_depth 2 max_job_cycles 8000000 batch_window_ns 4000000
+  admission: refused (-): configuration out of range
+mode quiet (built in): clk_div 4 queue_depth 1 max_job_cycles 1000000 batch_window_ns 0
+  admission: accepted
+mode wide: clk_div 1 queue_depth 4 max_job_cycles 2000000 batch_window_ns 5000000
+  admission: refused (ctl-loop): contract ctl-loop (period 10000 us) would miss: worst-case response exceeds its deadline of 10000 us
+== client profiles (signed) ==
+profile type cam_t mode wide: max_job_cycles 1000000 batch_window_ns 0
+profile type ctl_t mode lab: max_job_cycles 50000 batch_window_ns 400000
+profiles in the signed set: 2
+== forced switches ==
+precedence: thermal > power source > machine state > operator
+thermal mode: quiet
+battery mode: lab
+rule: a forced mode that fails a contract first sheds best-effort jobs, then lower job classes, then raises DEADLINE_AT_RISK to contract holders and the supervisor; a contract is never run silently degraded
+== admission log ==
+seq 2 contract accepted ctl-loop
+seq 3 contract refused too-tight: contract too-tight (period 1000 us) would miss: worst-case response exceeds its deadline of 1000 us
+seq 4 admit refused clk_div 1 queue_depth 4 max_job_cycles 2000000 batch_window_ns 5000000 contract ctl-loop: contract ctl-loop (period 10000 us) would miss: worst-case response exceeds its deadline of 10000 us
+seq 5 configuration 2 in force: clk_div 4 queue_depth 1 max_job_cycles 50000 batch_window_ns 400000 blocking_cycles 50200
+seq 6 shed 8
+seq 7 at-risk: contract ctl-loop would miss
+seq 8 thermal hot
+seq 9 profile set type ctl_t mode lab
+seq 10 contract accepted camera
+seq 11 contract dropped camera
+== counts ==
+contracts accepted: 2
+contracts refused: 1
+admit queries accepted: 0
+admit queries refused: 1
+configurations applied: 1
+jobs shed: 8
+at-risk raised: 1
+thermal edges: 1
+profiles pushed: 1
+== end ==

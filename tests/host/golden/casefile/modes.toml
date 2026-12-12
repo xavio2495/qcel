@@ -1,0 +1,17 @@
+[mode.lab]
+accel.clk_div = 4
+accel.queue_depth = 1
+accel.max_job_cycles = 50_000
+accel.batch_window = "400us"
+
+[mode.wide]
+accel.clk_div = 1
+accel.queue_depth = 4
+accel.max_job_cycles = 2_000_000
+accel.batch_window = "5ms"
+
+[policy]
+thermal.enter = 70000
+thermal.exit = 60000
+thermal.mode = "quiet"
+power.battery = "lab"

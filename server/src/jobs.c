@@ -708,6 +708,7 @@ int qcel_shed_best_effort(struct qcel_server *s, uint32_t *count)
         n++;
     }
     if (n) { retune(s); qcel_log(SLOG2_WARNING, "shed %u queued best-effort jobs", n); }
+    qcel_alog(s, "kind=shed count=%u", n);
     pthread_mutex_unlock(&s->lock);
     *count = n;
     return 0;

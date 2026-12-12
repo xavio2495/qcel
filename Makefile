@@ -18,6 +18,10 @@ SIGN_BIN = build/qcel-sign
 build/qcel-sign: tools/qcel-sign.c core/signed_profiles.c modes/modefile.c $(wildcard core/*.h modes/*.h)
 	@mkdir -p build
 	$(CC) $(CFLAGS) -D_POSIX_C_SOURCE=200809L -o $@ tools/qcel-sign.c core/signed_profiles.c modes/modefile.c $(shell pkg-config --cflags --libs openssl)
+build/qcel-casefile: tools/qcel-casefile.c core/casefile.c core/modes_core.c core/sched.c core/validator.c core/cost.c core/signed_profiles.c modes/modefile.c $(wildcard core/*.h modes/*.h)
+	@mkdir -p build
+	$(CC) $(CFLAGS) -D_POSIX_C_SOURCE=200809L -o $@ tools/qcel-casefile.c core/casefile.c core/modes_core.c core/sched.c core/validator.c core/cost.c core/signed_profiles.c modes/modefile.c $(shell pkg-config --cflags --libs openssl)
+SIGN_BIN += build/qcel-casefile
 endif
 
 cli-test: build/qcel-confine-host build/qcel-tune $(SIGN_BIN)
@@ -27,6 +31,7 @@ cli-test: build/qcel-confine-host build/qcel-tune $(SIGN_BIN)
 	@echo "tune-cli: ok (proposal is canonical profile text, zero misses, bad arguments refused)"
 ifeq ($(HAVE_OPENSSL),yes)
 	@sh tests/host/sign_test.sh build/qcel-sign build/tune.out
+	@sh tests/host/casefile_test.sh build/qcel-sign build/qcel-casefile
 endif
 
 build/qcel-confine-host: confine/qnx/main.c $(wildcard confine/*.c confine/*.h)
