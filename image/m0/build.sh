@@ -51,9 +51,14 @@ qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-stron
     "$repo/confine/manifest.c" "$repo/confine/plan.c" "$repo/confine/facts.c" "$repo/confine/mcfg.c" -lpci
 echo "[perms=0755] qcel-confine=$vm/bin/qcel-confine" >> "$vm/local/snippets/ifs_files.custom.tests"
 # The qcel-modes daemon and its on-target check script
+modes_src=("$repo/modes/qnx/daemon.c" "$repo/modes/qnx/knobs.c" "$repo/modes/qnx/server_if.c" "$repo/modes/ctl.c"
+           "$repo/modes/modefile.c" "$repo/modes/serial.c" "$repo/server/src/log.c")
+# the test build (stand-in server, manual ticks, made-up readings) and the production build
+qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -DQCEL_TEST_HOOKS \
+    -o "$vm/bin/qcel-modes" "${modes_src[@]}" -lslog2 -lsecpol
 qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 \
-    -o "$vm/bin/qcel-modes" "$repo/modes/qnx/daemon.c" "$repo/modes/qnx/knobs.c" "$repo/modes/ctl.c" "$repo/modes/modefile.c" \
-    "$repo/modes/qnx/server_if.c" "$repo/modes/serial.c" "$repo/server/src/log.c" -lslog2 -lsecpol
+    -o "$vm/bin/qcel-modes-prod" "${modes_src[@]}" -lslog2 -lsecpol
+echo "[perms=0755] qcel-modes-prod=$vm/bin/qcel-modes-prod" >> "$vm/local/snippets/ifs_files.custom.tests"
 echo "[perms=0755] qcel-modes=$vm/bin/qcel-modes" >> "$vm/local/snippets/ifs_files.custom.tests"
 echo "[perms=0755] g_modes.sh=$repo/tests/target/g_modes.sh" >> "$vm/local/snippets/ifs_files.custom.tests"
 echo "[perms=0644] g_modes.toml=$repo/tests/target/g_modes.toml" >> "$vm/local/snippets/ifs_files.custom.tests"

@@ -129,5 +129,21 @@ check g12-garbage-ignored "[ \"\$(seq)\" = \"$s1\" ]"
 
 kill $dpid 2>/dev/null
 wait $dpid 2>/dev/null
+
+# The production daemon has no stand-in server and no way to be fed made-up readings, even by root.
+check gprod-refuses-fake-server "! /proc/boot/qcel-modes-prod --fake-server"
+check gprod-refuses-manual-ticks "! /proc/boot/qcel-modes-prod --manual-ticks"
+/proc/boot/qcel-modes-prod --modes /proc/boot/g_modes.toml 2>/tmp/gp.log &
+ppid=$!
+sleep 1
+check gprod-serves "st | head -1 | grep -q '^mode=balanced'"
+check gprod-says-no-server "st | grep -q 'accel: not applied (no server connection'"
+check gprod-refuses-fake-limit "! echo 'fake limit 5' > $IN"
+check gprod-refuses-fake-fail "! echo 'fake fail-apply 1' > $IN"
+check gprod-refuses-tick "! echo 'tick 5' > $IN"
+check gprod-still-takes-real-inputs "echo 'machine carrying' > $IN"
+kill $ppid 2>/dev/null
+wait $ppid 2>/dev/null
+check gprod-binary-has-no-stand-in "! strings /proc/boot/qcel-modes-prod | grep -q 'fake-server\|manual-ticks\|ctl-loop'"
 echo "GMODES result: $( [ $fails -eq 0 ] && echo PASS || echo FAIL ) ($fails failed)"
 [ $fails -eq 0 ]

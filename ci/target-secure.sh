@@ -28,7 +28,13 @@ enforce_cmds() {   # args: own BAR, foreign BAR, foreign interrupt
   printf '%s\n' \
     "on -T qcel_drv_t /proc/boot/qcel-server --selftest 2000 | grep -q '^SELFTEST PASS'; echo \"SECURE confined-selftest: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"" \
     "on -T qcel_drv_t /proc/boot/qcel-server & p=\$!; sleep 3; /proc/boot/m2_devctl >/dev/null; r=\$?; kill \$p; wait \$p; echo \"SECURE confined-devctl: \$( [ \$r -eq 0 ] && echo PASS || echo FAIL )\"" \
-    "on -T qcel_drv_t /proc/boot/h5_secpol_probe $1 $2 $3"
+    "on -T qcel_drv_t /proc/boot/h5_secpol_probe $1 $2 $3" \
+    "on -T qcel_modes_t /proc/boot/qcel-modes --modes /proc/boot/g_modes.toml --manual-ticks --fake-server 2>/tmp/m.log & sleep 2; echo started" \
+    "echo 'tick 30' > /dev/qcel/modes-in; echo lab > /dev/qcel/mode; head -1 /dev/qcel/mode | grep -q 'mode=lab'; echo \"SECURE modes-daemon-serves: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"" \
+    "on -T g5_client_t /proc/boot/g5_client | grep -q 'type = g5_client_t' && on -T g5_client_t /proc/boot/g5_client | grep -q 'accel.max_job_cycles = 400000'; echo \"SECURE g5-typed-client-gets-its-profile: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"" \
+    "cp /proc/boot/g5_client /tmp/blue_client; on -T g5_client_t /tmp/blue_client | grep -q 'type = g5_client_t' && on -T g5_client_t /tmp/blue_client | grep -q 'accel.max_job_cycles = 400000'; echo \"SECURE g5-renamed-binary-same-profile: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"" \
+    "on -T g5_other_t /proc/boot/g5_client | grep -q 'type = g5_other_t' && on -T g5_other_t /proc/boot/g5_client | grep -q 'no profile for this type'; echo \"SECURE g5-other-type-has-none: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"" \
+    "slay qcel-modes; sleep 1; echo stopped"
 }
 mapfile -t learn_cmds < <(enforce_cmds 0xfeb95000 0xfea00000 257)
 "$root/image/m0/session.sh" \
@@ -54,6 +60,22 @@ if 'type qcel_drv_t;' not in s:
     f = 'type qcel_drv_t;\n' + f
 open(out, 'w').write(s.rstrip() + '\n\n' + f)
 EOF
+# The daemon's own type, as learned: whatever it needed while running, and nothing it did not. Same-uid scheduling needed
+# no special ability (G0/K4). Refuse any grant that would let it reach hardware or change identity.
+python3 -I - "$work/policy.txt" <<'PY' || exit 2
+import re, sys
+s = open(sys.argv[1]).read()
+m = re.search(r'# === Rules for type qcel_modes_t =+\n(.*?)(?=^# === Rules for type |\Z)', s, flags=re.S | re.M)
+if not m:
+    print("SECURE modes-policy-least-privilege: FAIL (no rules learned for qcel_modes_t)"); sys.exit(1)
+body = m.group(1)
+abil = re.search(r'allow qcel_modes_t self:ability \{(.*?)\};', body, flags=re.S)
+names = sorted({w.split(":")[0] for w in abil.group(1).split()}) if abil else []
+bad = [n for n in names if n in ("mem_phys", "interrupt", "io", "setuid", "setgid", "spawn_setuid", "spawn_setgid", "mem_peer", "mem_add", "mem_special", "reboot", "clockset")]
+print("SECURE info: qcel_modes_t abilities learned: " + (" ".join(names) or "(none)"))
+print("SECURE modes-policy-least-privilege: %s" % ("FAIL (grants " + " ".join(bad) + ")" if bad else "PASS"))
+sys.exit(1 if bad else 0)
+PY
 secpolcompile -o "$work/p.bin" "$work/policy.txt" || { echo "SECURE compose: FAIL (policy does not compile)"; exit 2; }
 echo "facts: BAR0 $bar+$len, irqs ${irqs[*]}, slot $bus:$dev"
 
@@ -66,7 +88,7 @@ mapfile -t cmds < <(enforce_cmds "$bar" "$foreign_bar" "$foreign_irq")
 out=$("$root/image/m0/session.sh" "${cmds[@]}" 2>&1 | tr -d '\r')
 printf '%s\n' "$out" | grep -E '^(SECURE|H5) '
 fails=$(printf '%s\n' "$out" | grep -cE '^(SECURE|H5) .*: FAIL')
-n=$(printf '%s\n' "$out" | grep -cE '^(SECURE [a-z-]+|H5 (own|foreign)[a-z-]*): ')
-[ "$n" -eq 6 ] || { echo "SECURE harness: FAIL (got $n of 6 checks)"; printf '%s\n' "$out" | tail -25; exit 2; }
+n=$(printf '%s\n' "$out" | grep -cE '^(SECURE [a-z0-9-]+|H5 (own|foreign)[a-z-]*): ')
+[ "$n" -eq 10 ] || { echo "SECURE harness: FAIL (got $n of 10 checks)"; printf '%s\n' "$out" | tail -25; exit 2; }
 echo "SECURE result: $([ "$fails" -eq 0 ] && echo PASS || echo FAIL) ($fails failed)"
 [ "$fails" -eq 0 ]

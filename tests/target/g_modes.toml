@@ -31,6 +31,11 @@ accel.max_job_cycles = 500_000
 accel.batch_window = "0"
 advice.variant = "small"
 
+[profile.g5_client_t.lab]
+accel.max_job_cycles = 400_000
+accel.batch_window = "0"
+advice.variant = "small"
+
 [policy]
 thermal.enter = 70000
 thermal.exit = 60000

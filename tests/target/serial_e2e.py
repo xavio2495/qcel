@@ -61,6 +61,15 @@ def main():
     guest("echo 'tick 30' > /dev/qcel/modes-in; echo 'tick 5' > /dev/qcel/modes-in")
     check("daemon-up", "mode=balanced" in status(), status())
 
+    # The image makes the serial node owner-only: another uid cannot fake a button press by writing to it.
+    out, _ = guest("ls -l /dev/ser2")
+    check("serial-node-is-owner-only", "crw-------" in out, out.strip().splitlines()[-1] if out.strip() else "")
+    _, rc = guest("on -u 1000 ksh -c 'echo STATE carrying > /dev/ser2'")
+    guest("echo 'tick 3' > /dev/qcel/modes-in")
+    check("other-uid-cannot-fake-a-press", rc != 0 and "mode=balanced" in status() and "since=0" in status(), status())
+    out, _ = guest("grep -c 'writable by others' /tmp/se.log; true")
+    check("daemon-saw-no-permission-warning", out.strip().splitlines()[-1].strip() == "0", out.strip())
+
     s = None
     for _ in range(40):
         try:
