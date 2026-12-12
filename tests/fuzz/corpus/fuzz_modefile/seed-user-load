@@ -1,0 +1,16 @@
+[mode.cruise]
+accel.clk_div = 2
+accel.queue_depth = 3
+accel.max_job_cycles = 1_500_000
+accel.batch_window = "2ms"
+accel.dma_pool = "/memory/below4G/ram/below1G"
+cpu.dvfs = "semi-auto:medium"
+advice.variant = "medium"
+sched."perception" = { prio = 20, runmask = "0x2", sporadic = { budget = "2ms", period = "10ms", low = 10 } }
+sched.logger = { prio = 12 }
+
+[profile.vision_t.cruise]
+accel.max_job_cycles = 100_000
+advice.variant = "small"
+[profile."other_t"."quiet"]
+accel.batch_window = "0"
