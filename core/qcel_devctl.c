@@ -20,6 +20,16 @@ static const struct { uint32_t id; int cmd; size_t min, cur; int reads, hdr; } t
     { DCMD_ID(DCMD_QCEL_CANCEL), QCEL_CMD_CANCEL, sizeof(qcel_cancel_t), sizeof(qcel_cancel_t), 1, 1 },
     { DCMD_ID(DCMD_QCEL_STATS), QCEL_CMD_STATS, sizeof(qcel_stats_t), sizeof(qcel_stats_t), 0, 0 },
     { DCMD_ID(DCMD_QCEL_SET_EVENT), QCEL_CMD_SET_EVENT, sizeof(QCEL_EVENT_T), sizeof(QCEL_EVENT_T), 1, 0 },
+    { DCMD_ID(DCMD_QCEL_CONFIG_GET), QCEL_CMD_CONFIG_GET, sizeof(qcel_config_t), sizeof(qcel_config_t), 0, 0 },
+    { DCMD_ID(DCMD_QCEL_CONFIG_SET), QCEL_CMD_CONFIG_SET, sizeof(qcel_config_t), sizeof(qcel_config_t), 1, 1 },
+    { DCMD_ID(DCMD_QCEL_ADMIT), QCEL_CMD_ADMIT, sizeof(qcel_admit_t), sizeof(qcel_admit_t), 1, 1 },
+    { DCMD_ID(DCMD_QCEL_CONTRACT), QCEL_CMD_CONTRACT, sizeof(qcel_contract_t), sizeof(qcel_contract_t), 1, 1 },
+    { DCMD_ID(DCMD_QCEL_SHED), QCEL_CMD_SHED, sizeof(qcel_shed_t), sizeof(qcel_shed_t), 1, 1 },
+    { DCMD_ID(DCMD_QCEL_AT_RISK), QCEL_CMD_AT_RISK, sizeof(qcel_atrisk_t), sizeof(qcel_atrisk_t), 1, 1 },
+    { DCMD_ID(DCMD_QCEL_SUBSCRIBE), QCEL_CMD_SUBSCRIBE, sizeof(qcel_subscribe_t), sizeof(qcel_subscribe_t), 1, 1 },
+    { DCMD_ID(DCMD_QCEL_THERMAL_GET), QCEL_CMD_THERMAL_GET, sizeof(qcel_thermal_t), sizeof(qcel_thermal_t), 0, 0 },
+    { DCMD_ID(DCMD_QCEL_PROFILE_SET), QCEL_CMD_PROFILE_SET, sizeof(qcel_profile_t), sizeof(qcel_profile_t), 1, 1 },
+    { DCMD_ID(DCMD_QCEL_PROFILE_CLEAR), QCEL_CMD_PROFILE_CLEAR, sizeof(qcel_hdr), sizeof(qcel_hdr), 1, 1 },
 };
 
 #define QCEL_TEST_ID (0x80000000u | (0x05u << 8) | 0xCFu)

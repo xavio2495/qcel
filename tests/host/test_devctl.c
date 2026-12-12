@@ -11,7 +11,9 @@ static uint64_t rs = 0xC0FFEE;
 static uint64_t rnd(void) { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; return rs; }
 
 static const uint32_t known[] = { DCMD_QCEL_VERSION, DCMD_QCEL_CAPS, DCMD_QCEL_IMPORT, DCMD_QCEL_RELEASE, DCMD_QCEL_SUBMIT,
-                                  DCMD_QCEL_WAIT, DCMD_QCEL_POLL, DCMD_QCEL_CANCEL, DCMD_QCEL_STATS, DCMD_QCEL_SET_EVENT };
+                                  DCMD_QCEL_WAIT, DCMD_QCEL_POLL, DCMD_QCEL_CANCEL, DCMD_QCEL_STATS, DCMD_QCEL_SET_EVENT,
+                                  DCMD_QCEL_CONFIG_GET, DCMD_QCEL_CONFIG_SET, DCMD_QCEL_ADMIT, DCMD_QCEL_CONTRACT, DCMD_QCEL_SHED,
+                                  DCMD_QCEL_AT_RISK, DCMD_QCEL_SUBSCRIBE, DCMD_QCEL_THERMAL_GET, DCMD_QCEL_PROFILE_SET, DCMD_QCEL_PROFILE_CLEAR };
 
 /* One decode on exactly-sized buffers, so a sanitizer sees any read past what was received. */
 static int decode_once(uint32_t dcmd, uint64_t claimed, uint64_t received, uint64_t room, int hooks, struct qcel_devctl_out *o)
@@ -64,7 +66,7 @@ int main(void)
             ok++;
             CHECK(o.size == sz && o.size <= room && o.size <= qcel_devctl_max_payload() && claimed >= o.size);
             CHECK(!o.reads || received >= o.size);
-            CHECK(o.cmd > QCEL_CMD_NONE && o.cmd <= QCEL_CMD_TEST);
+            CHECK(o.cmd > QCEL_CMD_NONE && o.cmd <= QCEL_CMD_PROFILE_CLEAR);
         } else if (rc == QCEL_E_NOSPC) nosys++;
         else { CHECK(rc == QCEL_E_INVAL); bad++; }
     }

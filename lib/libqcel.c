@@ -109,6 +109,76 @@ int qcel_set_event(int fd, const struct sigevent *ev)
     return devctl(fd, DCMD_QCEL_SET_EVENT, (void *)(uintptr_t)ev, sizeof *ev, NULL);
 }
 
+int qcel_config_get(int fd, qcel_config_t *out) { return devctl(fd, DCMD_QCEL_CONFIG_GET, out, sizeof *out, NULL); }
+
+int qcel_config_set(int fd, const qcel_cfg *cfg, qcel_config_t *now)
+{
+    qcel_config_t m;
+    int rc;
+    INIT(m);
+    m.cfg = *cfg;
+    rc = devctl(fd, DCMD_QCEL_CONFIG_SET, &m, sizeof m, NULL);
+    if (rc == 0 && now) *now = m;
+    return rc;
+}
+
+int qcel_admit(int fd, const qcel_cfg *cfg, qcel_admit_t *out)
+{
+    INIT(*out);
+    out->cfg = *cfg;
+    return devctl(fd, DCMD_QCEL_ADMIT, out, sizeof *out, NULL);
+}
+
+int qcel_contract(int fd, qcel_contract_t *c)
+{
+    c->hdr.abi_major = QCEL_ABI_MAJOR; c->hdr.abi_minor = QCEL_ABI_MINOR; c->hdr.size = (uint32_t)sizeof *c;
+    return devctl(fd, DCMD_QCEL_CONTRACT, c, sizeof *c, NULL);
+}
+
+int qcel_shed(int fd, uint32_t *count)
+{
+    qcel_shed_t m;
+    int rc;
+    INIT(m);
+    rc = devctl(fd, DCMD_QCEL_SHED, &m, sizeof m, NULL);
+    if (rc == 0 && count) *count = m.count;
+    return rc;
+}
+
+int qcel_at_risk(int fd, const char *text)
+{
+    qcel_atrisk_t m;
+    INIT(m);
+    strncpy(m.text, text, sizeof m.text - 1);
+    return devctl(fd, DCMD_QCEL_AT_RISK, &m, sizeof m, NULL);
+}
+
+int qcel_subscribe(int fd, uint32_t kind, const struct sigevent *ev)
+{
+    qcel_subscribe_t m;
+    INIT(m);
+    if (sizeof *ev > sizeof m.ev) return EINVAL;
+    m.kind = kind;
+    memcpy(m.ev, ev, sizeof *ev);
+    return devctl(fd, DCMD_QCEL_SUBSCRIBE, &m, sizeof m, NULL);
+}
+
+int qcel_thermal_get(int fd, qcel_thermal_t *out) { return devctl(fd, DCMD_QCEL_THERMAL_GET, out, sizeof *out, NULL); }
+
+int qcel_profile_set(int fd, const qcel_profile_t *p)
+{
+    qcel_profile_t m = *p;
+    m.hdr.abi_major = QCEL_ABI_MAJOR; m.hdr.abi_minor = QCEL_ABI_MINOR; m.hdr.size = (uint32_t)sizeof m;
+    return devctl(fd, DCMD_QCEL_PROFILE_SET, &m, sizeof m, NULL);
+}
+
+int qcel_profile_clear(int fd)
+{
+    qcel_hdr h;
+    h.abi_major = QCEL_ABI_MAJOR; h.abi_minor = QCEL_ABI_MINOR; h.size = (uint32_t)sizeof h;
+    return devctl(fd, DCMD_QCEL_PROFILE_CLEAR, &h, sizeof h, NULL);
+}
+
 int qcel_stats(int fd, qcel_stats_t *out)
 {
     return devctl(fd, DCMD_QCEL_STATS, out, sizeof *out, NULL);

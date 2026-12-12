@@ -31,7 +31,7 @@ OFF(qcel_stats_t, kills, 56); OFF(qcel_stats_t, n_prio, 64); OFF(qcel_stats_t, i
 /* Completion statuses and ops */
 QCEL_STATIC_ASSERT(st_ok, QCEL_E_OK == 0 && QCEL_E_BADDESC == 1 && QCEL_E_DMA == 2 && QCEL_E_BUDGET == 3 && QCEL_E_RESET == 4 && QCEL_E_CTX_KILLED == 5);
 QCEL_STATIC_ASSERT(ops, QCEL_OP_GEMM_INT8 == 1 && QCEL_OP_CONV_INT8 == 2 && QCEL_OP_RELU_INT8 == 3);
-QCEL_STATIC_ASSERT(abi, QCEL_ABI_MAJOR == 1 && QCEL_ABI_MINOR == 1);
+QCEL_STATIC_ASSERT(abi, QCEL_ABI_MAJOR == 1 && QCEL_ABI_MINOR == 2);
 
 /* Command numbers as the host shim encodes them: direction bits | size << 16 | class 0x05 << 8 | command */
 QCEL_STATIC_ASSERT(c_version, DCMD_QCEL_VERSION == 0x401005C0u);

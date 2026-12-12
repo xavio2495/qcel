@@ -18,7 +18,7 @@ extern "C" {
 #endif
 
 #define QCEL_ABI_MAJOR 1
-#define QCEL_ABI_MINOR 1
+#define QCEL_ABI_MINOR 2
 
 /* Compile-time check usable in C99. */
 #define QCEL_STATIC_ASSERT(name, cond) typedef char qcel_assert_##name[(cond) ? 1 : -1]
@@ -30,7 +30,8 @@ enum {
     QCEL_E_DMA = 2,
     QCEL_E_BUDGET = 3,
     QCEL_E_RESET = 4,
-    QCEL_E_CTX_KILLED = 5
+    QCEL_E_CTX_KILLED = 5,
+    QCEL_E_SHED = 6              /* queued work dropped by the controller (mode change or at-risk shedding) */
 };
 
 enum { QCEL_OP_GEMM_INT8 = 1, QCEL_OP_CONV_INT8 = 2, QCEL_OP_RELU_INT8 = 3 };
@@ -140,6 +141,68 @@ typedef struct {
     struct { uint32_t prio, count; } queued_by_prio[QCEL_STATS_PRIOS]; /* priorities with queued jobs, highest first */
 } qcel_stats_t;
 
+/* ---- ABI 1.2 additions: accelerator modes (additive; everything above is unchanged) ---- */
+
+/* The accelerator configuration a mode selects. */
+typedef struct {
+    uint32_t clk_div;           /* 1..8 */
+    uint32_t queue_depth;       /* jobs the device holds at once; at most the manifest's queue_depth */
+    uint64_t max_job_cycles;    /* at most the manifest's max_job_cycles */
+    uint64_t batch_window_ns;   /* a job may be held this long before it is fed to the device */
+} qcel_cfg;
+
+typedef struct {
+    qcel_hdr hdr;
+    qcel_cfg cfg;               /* in force (SET: the request; reply: what is now in force) */
+    uint64_t blocking_cycles;   /* published blocking term B for it, in device cycles */
+    uint64_t blocking_model_ns; /* the same in model time, batch window included */
+    uint32_t generation;        /* counts applied configurations */
+    uint32_t pending;           /* a request is waiting for a job boundary */
+} qcel_config_t;
+
+typedef struct {
+    qcel_hdr hdr;
+    qcel_cfg cfg;               /* candidate */
+    int32_t result;             /* 0 admitted; EBUSY refused */
+    int32_t contract;           /* index of the contract named in `why`, or -1 */
+    char why[96];
+} qcel_admit_t;
+
+typedef struct {
+    qcel_hdr hdr;
+    uint64_t period_ns, deadline_ns, wcet_cycles; /* deadline <= period; wcet at clk_div 1 */
+    char name[24];
+    uint32_t contract_id;       /* out */
+    uint32_t flags;             /* bit0: drop contract_id instead of registering */
+    int32_t result;             /* out: 0 registered; EBUSY refused under the configuration in force */
+    int32_t reserved;
+    char why[96];               /* out: reason on refusal */
+} qcel_contract_t;
+
+typedef struct { qcel_hdr hdr; uint32_t count; uint32_t reserved; } qcel_shed_t;
+typedef struct { qcel_hdr hdr; char text[96]; } qcel_atrisk_t;
+
+enum { QCEL_SUB_THERMAL = 1, QCEL_SUB_AT_RISK = 2, QCEL_SUB_CONFIG = 3 };
+typedef struct {
+    qcel_hdr hdr;
+    uint32_t kind, reserved;
+    uint8_t ev[64];             /* a struct sigevent registered with MsgRegisterEvent(ev, fd) */
+} qcel_subscribe_t;
+
+typedef struct { qcel_hdr hdr; uint32_t available, hot, temp_mc, generation; } qcel_thermal_t;
+
+/* Per-client-type overrides, pushed by the controller: applied to clients whose security type is `type`. */
+enum { QCEL_PROF_MAX_JOB = 1, QCEL_PROF_BATCH = 2, QCEL_PROF_POOL = 4, QCEL_PROF_VARIANT = 8 };
+typedef struct {
+    qcel_hdr hdr;
+    char type[48];
+    uint32_t present_mask, reserved;
+    uint64_t max_job_cycles, batch_window_ns;
+    char dma_pool[96];
+    char variant[32];
+    char mode[32];
+} qcel_profile_t;
+
 #ifdef QCEL_TEST_HOOKS
 /* Fault injection and failure forcing for the test suite; compiled into the server only with -DQCEL_TEST_HOOKS. */
 enum {
@@ -170,6 +233,15 @@ QCEL_STATIC_ASSERT(poll_size, sizeof(qcel_poll_t) == 24);
 QCEL_STATIC_ASSERT(import_off, offsetof(qcel_import_t, buf_id) == 28);
 QCEL_STATIC_ASSERT(stats_size, sizeof(qcel_stats_t) == 136);
 QCEL_STATIC_ASSERT(stats_fits, sizeof(qcel_stats_t) < 16384);
+QCEL_STATIC_ASSERT(cfg_size, sizeof(qcel_cfg) == 24);
+QCEL_STATIC_ASSERT(config_size, sizeof(qcel_config_t) == 56);
+QCEL_STATIC_ASSERT(admit_size, sizeof(qcel_admit_t) == 136);
+QCEL_STATIC_ASSERT(contract_size, sizeof(qcel_contract_t) == 168);
+QCEL_STATIC_ASSERT(shed_size, sizeof(qcel_shed_t) == 16);
+QCEL_STATIC_ASSERT(atrisk_size, sizeof(qcel_atrisk_t) == 104);
+QCEL_STATIC_ASSERT(subscribe_size, sizeof(qcel_subscribe_t) == 80);
+QCEL_STATIC_ASSERT(thermal_size, sizeof(qcel_thermal_t) == 24);
+QCEL_STATIC_ASSERT(profile_size, sizeof(qcel_profile_t) == 240);
 QCEL_STATIC_ASSERT(cancel_size, sizeof(qcel_cancel_t) == 16);
 QCEL_STATIC_ASSERT(submit_dims_off, offsetof(qcel_submit_t, dims) == 64);
 QCEL_STATIC_ASSERT(submit_job_off, offsetof(qcel_submit_t, job_id) == 88);
@@ -210,6 +282,17 @@ QCEL_STATIC_ASSERT(cancel_fits, sizeof(qcel_cancel_t) < 16384);
 #define DCMD_QCEL_POLL    QCEL_DIO_INOUT(0xC6, qcel_poll_t)
 #define DCMD_QCEL_CANCEL  QCEL_DIO_IN(0xC7, qcel_cancel_t)
 #define DCMD_QCEL_STATS   QCEL_DIO_OUT(0xC9, qcel_stats_t)
+/* ABI 1.2: modes */
+#define DCMD_QCEL_CONFIG_GET QCEL_DIO_OUT(0xCA, qcel_config_t)
+#define DCMD_QCEL_CONFIG_SET QCEL_DIO_INOUT(0xCB, qcel_config_t)       /* controller only */
+#define DCMD_QCEL_ADMIT      QCEL_DIO_INOUT(0xCC, qcel_admit_t)        /* controller only */
+#define DCMD_QCEL_CONTRACT   QCEL_DIO_INOUT(0xCD, qcel_contract_t)
+#define DCMD_QCEL_SHED       QCEL_DIO_INOUT(0xCE, qcel_shed_t)         /* controller only */
+#define DCMD_QCEL_AT_RISK    QCEL_DIO_IN(0xD0, qcel_atrisk_t)          /* controller only */
+#define DCMD_QCEL_SUBSCRIBE  QCEL_DIO_IN(0xD1, qcel_subscribe_t)       /* THERMAL: controller only */
+#define DCMD_QCEL_THERMAL_GET QCEL_DIO_OUT(0xD2, qcel_thermal_t)
+#define DCMD_QCEL_PROFILE_SET QCEL_DIO_IN(0xD3, qcel_profile_t)        /* controller only */
+#define DCMD_QCEL_PROFILE_CLEAR QCEL_DIO_IN(0xD4, qcel_hdr)            /* controller only */
 #ifdef QCEL_TEST_HOOKS
 #define DCMD_QCEL_TEST    QCEL_DIO_IN(0xCF, qcel_test_t)
 #endif
@@ -242,6 +325,16 @@ int qcel_wait(int fd, uint64_t job_id, qcel_wait_t *out);
 int qcel_poll(int fd, uint64_t job_id, uint32_t *state);
 int qcel_cancel(int fd, uint64_t job_id);
 int qcel_stats(int fd, qcel_stats_t *out);
+int qcel_config_get(int fd, qcel_config_t *out);
+int qcel_config_set(int fd, const qcel_cfg *cfg, qcel_config_t *now);   /* controller; returns when applied */
+int qcel_admit(int fd, const qcel_cfg *cfg, qcel_admit_t *out);          /* controller */
+int qcel_contract(int fd, qcel_contract_t *c);                           /* register (flags 0) or drop (flags 1) */
+int qcel_shed(int fd, uint32_t *count);                                  /* controller */
+int qcel_at_risk(int fd, const char *text);                              /* controller */
+int qcel_subscribe(int fd, uint32_t kind, const struct sigevent *ev);
+int qcel_thermal_get(int fd, qcel_thermal_t *out);
+int qcel_profile_set(int fd, const qcel_profile_t *p);                   /* controller */
+int qcel_profile_clear(int fd);                                          /* controller */
 #ifdef QCEL_TEST_HOOKS
 int qcel_test(int fd, uint32_t kind, uint64_t arg);
 #endif
