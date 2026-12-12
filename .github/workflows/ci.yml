@@ -1,0 +1,21 @@
+name: ci
+# Host-side gate: builds and tests the portable core with gcc and clang, sanitizers, fuzz smoke,
+# cppcheck, and the no-timing / no-QNX-SDP checks. Needs no secrets and no QNX SDP, so it is safe
+# to run on pull requests from forks.
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install toolchain
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang cppcheck make
+      - name: Gate
+        run: ci/check.sh
