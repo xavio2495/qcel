@@ -51,6 +51,8 @@ checks=(
   "m6-prio-client-counts|/proc/boot/qcel-server & sleep 2; /proc/boot/prio-client 10 5000 8 & p=\$!; /proc/boot/prio-client 40 5000 8; r1=\$?; wait \$p; r2=\$?; slay -f qcel-server; exit \$((r1|r2))"
   "h4-restart-under-slm-lost-jobs-counted|/proc/boot/slm -b 1 /proc/boot/qcel.slm.xml & sp=\$!; /proc/boot/m7_restart; rc=\$?; slay -f slm; slay -f qcel-server; exit \$rc"
   "h6-devctl-fuzz-100000-production-build|/proc/boot/qcel-server-prod & sleep 2; /proc/boot/m7_fuzz 100000; rc=\$?; slay -f qcel-server-prod; exit \$rc"
+  "h6-devctl-fuzz-100000-as-controller-production-build|/proc/boot/qcel-server-prod --manifest /proc/boot/m8_modes.manifest & sleep 2; /proc/boot/m7_fuzz 100000 7 controller; rc=\$?; slay -f qcel-server-prod; exit \$rc"
+  "h6-devctl-fuzz-100000-as-other-uid-production-build|/proc/boot/qcel-server-prod --manifest /proc/boot/m8_modes.manifest & sleep 2; on -u 1234 /proc/boot/m7_fuzz 100000 5; rc=\$?; slay -f qcel-server-prod; exit \$rc"
   "irq-storm-bounded-and-counted|/proc/boot/qcel-server & sleep 2; /proc/boot/m7_storm; rc=\$?; slay -f qcel-server; exit \$rc"
   "h7-handle-replay-and-guess-refused|/proc/boot/qcel-server & sleep 2; /proc/boot/m7_replay; rc=\$?; slay -f qcel-server; exit \$rc"
   "h7-shm-handle-facts|/proc/boot/m7_handles"
