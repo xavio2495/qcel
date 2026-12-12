@@ -70,6 +70,9 @@ static int shape(const qcel_submit *s, uint64_t *in, uint64_t *wt, uint64_t *out
     unsigned i, n = s->op == QCEL_OP_GEMM ? 3 : s->op == QCEL_OP_CONV ? 6 : 0;
 
     for (i = 0; i < n; i++) if (d[i] == 0) return QCEL_E_DIMS;
+    for (i = n; i < 6; i++) if (d[i] != 0) return QCEL_E_DIMS; /* unused dims are zero */
+    if (s->op == QCEL_OP_CONV)
+        for (i = 0; i < n; i++) if (d[i] > 0xffffu) return QCEL_E_DIMS; /* descriptor packs u16 */
     if (s->op == QCEL_OP_GEMM) {
         *in = (uint64_t)d[0] * d[2]; /* u32*u32 fits u64 */
         *wt = (uint64_t)d[2] * d[1];

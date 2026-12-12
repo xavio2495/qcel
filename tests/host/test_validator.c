@@ -58,6 +58,29 @@ int main(void)
     CHECK(qcel_bufs_remove(&t, 1, 11) == QCEL_E_PERM);
     CHECK(qcel_bufs_remove(&t, 1, 10) == 0);
     s.op = QCEL_OP_GEMM; CHECK(qcel_validate_submit(&t, 10, &s, &p, CAP, &est) == QCEL_E_PERM);
+    /* unused GEMM dims must be zero */
+    s.in.buf_id = 2; s.d[3] = 1; CHECK(qcel_validate_submit(&t, 10, &s, &p, CAP, &est) == QCEL_E_DIMS);
+    s.d[3] = 0;
+    /* CONV 6x6x2 -> 3 out ch, k3 s1: in 72, wt 54, out 48 */
+    {
+        qcel_submit c = { QCEL_OP_CONV, { 2, 0, 72 }, { 3, 0, 54 }, { 3, 0, 48 }, { 6, 6, 2, 3, 3, 1 } };
+        qcel_bufs_init(&t);
+        CHECK(qcel_bufs_add(&t, 2, 10, 10000000) == 0 && qcel_bufs_add(&t, 3, 10, 10000000) == 0);
+        CHECK(qcel_validate_submit(&t, 10, &c, &p, CAP, &est) == QCEL_OK);
+        c.d[5] = 0; CHECK(qcel_validate_submit(&t, 10, &c, &p, CAP, &est) == QCEL_E_DIMS);
+        c.d[5] = 1; c.d[4] = 7; CHECK(qcel_validate_submit(&t, 10, &c, &p, CAP, &est) == QCEL_E_DIMS);
+        /* 65536-wide input: legal in u32 arithmetic but not in the descriptor */
+        c.d[4] = 3; c.d[0] = 65536; c.in.len = 65536u * 6 * 2;
+        c.out.len = (65536 - 3 + 1) * 4 * 3;
+        CHECK(qcel_validate_submit(&t, 10, &c, &p, CAP, &est) == QCEL_E_DIMS);
+        qcel_bufs_init(&t);
+        CHECK(qcel_bufs_add(&t, 1, 10, 100) == 0 && qcel_bufs_add(&t, 2, 10, 100) == 0);
+        CHECK(qcel_bufs_add(&t, 3, 10, 100) == 0 && qcel_bufs_add(&t, 4, 11, 100) == 0);
+    }
+    /* RELU: all dims zero */
+    s.d[0] = 1; s.op = QCEL_OP_RELU; s.in.buf_id = 2; s.in.len = 10; s.out.len = 10; s.wt.len = 0;
+    CHECK(qcel_validate_submit(&t, 10, &s, &p, CAP, &est) == QCEL_E_DIMS);
+    s.d[0] = s.d[1] = s.d[2] = 0;
     /* RELU */
     s.op = QCEL_OP_RELU; s.in.buf_id = 2; s.in.len = 10; s.out.len = 10; s.wt.len = 0;
     CHECK(qcel_validate_submit(&t, 10, &s, &p, CAP, &est) == QCEL_OK);
@@ -83,12 +106,26 @@ int main(void)
             if (rnd() % 4 == 0) r.in.len += (uint32_t)(rnd() % 3);
             if (rnd() % 8 == 0) r.in.off = 95 + rnd() % 10;
         }
+        if (rnd() % 4 == 0) { /* consistent CONV, dims sometimes beyond u16 or with stray zeros */
+            uint32_t h = 1 + (uint32_t)(rnd() % 6), w = 1 + (uint32_t)(rnd() % 6), ci = 1 + (uint32_t)(rnd() % 2);
+            uint32_t co = 1 + (uint32_t)(rnd() % 2), k = 1 + (uint32_t)(rnd() % 3), st = 1 + (uint32_t)(rnd() % 2);
+            uint32_t ho, wo;
+            r.op = QCEL_OP_CONV;
+            r.d[0] = h; r.d[1] = w; r.d[2] = ci; r.d[3] = co; r.d[4] = k; r.d[5] = st;
+            ho = k <= h ? (h - k) / st + 1 : 0; wo = k <= w ? (w - k) / st + 1 : 0;
+            r.in.len = h * w * ci; r.wt.len = k * k * ci * co; r.out.len = ho * wo * co;
+            r.in.off = rnd() % 60; r.wt.off = rnd() % 60; r.out.off = rnd() % 60;
+            if (rnd() % 8 == 0) r.d[rnd() % 6] = 65536 + (uint32_t)(rnd() % 3);
+        }
         est = 0;
         rc = qcel_validate_submit(&t, ctx, &r, &p, CAP, &est);
         if (rc == QCEL_OK) {
             ok++;
             CHECK(est <= CAP);
             CHECK(owned_and_inside(&t, ctx, &r.in) && owned_and_inside(&t, ctx, &r.out));
+            if (r.op == QCEL_OP_CONV) for (i = 0; i < 6; i++) CHECK(r.d[i] >= 1 && r.d[i] <= 65535);
+            if (r.op == QCEL_OP_GEMM) CHECK(r.d[3] == 0 && r.d[4] == 0 && r.d[5] == 0);
+            if (r.op == QCEL_OP_RELU) for (i = 0; i < 6; i++) CHECK(r.d[i] == 0);
             if (r.op != QCEL_OP_RELU) CHECK(owned_and_inside(&t, ctx, &r.wt));
         } else {
             bad++;
