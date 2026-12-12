@@ -128,7 +128,20 @@ static uint64_t s_cycles(struct qcel_dev *d)
     return (uint64_t)hi << 32 | lo;
 }
 
-const struct qcel_dev_ops qcel_simnpu_ops = { s_probe, s_init_rings, s_submit, s_drain, s_reset, s_knob, s_est, s_cycles };
+enum { R_FI = 0x100, R_FI_ARG_LO = 0x104, R_FI_ARG_HI = 0x108 };
+
+/* Arms a one-shot device fault (needs the device model's fault-inject switch). Kinds 1..4 are the device's own. */
+static int s_inject(struct qcel_dev *d, unsigned kind, uint64_t arg)
+{
+    if (!(rd(d, R_CAPS) & 8u)) return -ENOTSUP;
+    if (kind < 1 || kind > 4) return -EINVAL;
+    wr(d, R_FI_ARG_LO, (uint32_t)arg);
+    wr(d, R_FI_ARG_HI, (uint32_t)(arg >> 32));
+    wr(d, R_FI, kind);
+    return 0;
+}
+
+const struct qcel_dev_ops qcel_simnpu_ops = { s_probe, s_init_rings, s_submit, s_drain, s_reset, s_knob, s_est, s_cycles, s_inject };
 
 size_t qcel_simnpu_priv_size(void) { return sizeof(struct snpu); }
 

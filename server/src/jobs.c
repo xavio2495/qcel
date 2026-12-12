@@ -2,6 +2,7 @@
 #include "../../core/errmap.h"
 #include <errno.h>
 #include <stdlib.h>
+#include <time.h>
 #include <string.h>
 #include <sys/dispatch.h>
 #include <sys/iofunc.h>
@@ -160,6 +161,7 @@ int qcel_buf_import(struct qcel_server *s, int slot, uint64_t handle, uint64_t s
     pthread_mutex_lock(&s->lock);
     c = ctx_of(s, slot);
     if (!c || c->closing) { rc = EBADF; goto out; }
+    if (c->killed) { rc = ECANCELED; goto out; }
     if (c->nbufs >= QCEL_CTX_MAX_BUFS) { rc = EMFILE; goto out; }
     if (size > s->mf.dma_window || s->imported_bytes > s->mf.dma_window - size) { rc = ENOSPC; goto out; }
 
@@ -274,6 +276,7 @@ int qcel_job_submit(struct qcel_server *s, int slot, int prio, const qcel_submit
     pthread_mutex_lock(&s->lock);
     c = ctx_of(s, slot);
     if (!c || c->closing) { rc = EBADF; goto out; }
+    if (c->killed) { rc = ECANCELED; goto out; }
     if (c->njobs >= QCEL_CTX_MAX_JOBS) { rc = EAGAIN; goto out; }
     for (i = 0; i < QCEL_MAX_JOBS; i++) if (s->jobs[i].state == J_FREE) { j = &s->jobs[i]; break; }
     if (!j) { rc = EAGAIN; goto out; }
@@ -329,6 +332,7 @@ static void fill_wait(const struct qcel_jobrec *j, qcel_wait_t *w)
     memset(w, 0, sizeof *w);
     w->hdr.abi_major = QCEL_ABI_MAJOR; w->hdr.abi_minor = QCEL_ABI_MINOR; w->hdr.size = sizeof *w;
     w->job_id = j->id; w->status = j->status; w->cycles = j->cycles; w->wait_cycles = j->wait_cycles;
+    w->done_seq = j->done_seq; w->queue_jumps = j->queue_jumps;
 }
 
 int qcel_job_wait(struct qcel_server *s, int slot, rcvid_t rcvid, uint64_t job_id, qcel_wait_t *out)
@@ -402,6 +406,8 @@ static void feed(struct qcel_server *s)
         (void)qcel_queue_push(&s->queue, &j->node, j->prio);
         return;
     }
+    for (i = 0; i < QCEL_MAX_JOBS; i++) /* how many earlier-submitted jobs this one overtakes */
+        if (s->jobs[i].state == J_QUEUED && s->jobs[i].id < j->id) j->queue_jumps++;
     memset(&d, 0, sizeof d);
     d.op = j->op; d.flags = QCEL_DESC_IRQ_ON_DONE;
     for (i = 0; i < 3; i++) d.len[i] = j->len[i];
@@ -411,6 +417,10 @@ static void feed(struct qcel_server *s)
         for (i = 0; i < 6; i++) { uint16_t v = (uint16_t)j->dims[i]; memcpy(d.dims + 2 * i, &v, 2); }
     }
     d.budget_cycles = j->est <= 0x7fffffffu ? (uint32_t)(j->est * 2) : 0;
+#ifdef QCEL_TEST_HOOKS
+    if (s->test_budget_one) { d.budget_cycles = 1; s->test_budget_one = 0; }
+    if (s->test_bad_desc) { d.reserved = 1; s->test_bad_desc = 0; }
+#endif
     sg = (uint8_t *)s->sg.va + (size_t)slot * QCEL_SG_SLOT_BYTES;
     for (i = 0; i < 3; i++) {
         int bs;
@@ -431,6 +441,7 @@ static void feed(struct qcel_server *s)
         return;
     }
     s->sg_busy |= (uint64_t)1 << slot;
+    j->start_cycles = s->dev.ops->read_cycles(&s->dev);
     j->sg_slot = (uint8_t)slot;
     j->state = J_RUNNING;
     s->ctx[j->ctx_slot].running++;
@@ -457,10 +468,12 @@ void qcel_complete_job(struct qcel_server *s, struct qcel_jobrec *j, const struc
     if (j->sg_slot != 0xff) s->sg_busy &= ~((uint64_t)1 << j->sg_slot);
     job_unref(s, j);
     if (c->running) c->running--;
-    j->status = cqe->status; j->cycles = cqe->cycles;
+    j->status = (j->killed || c->killed) ? QCEL_E_CTX_KILLED : cqe->status;
+    j->cycles = cqe->cycles;
+    j->done_seq = ++s->done_seq;
     j->wait_cycles = now >= j->submit_cycles ? now - j->submit_cycles : 0;
     s->completed++;
-    if (cqe->status != QCEL_E_OK) s->failed++;
+    if (j->status != QCEL_E_OK) s->failed++;
     if (j->orphan) {
         job_free(s, j);
     } else {
@@ -508,6 +521,144 @@ void qcel_on_irq(void *arg, int vector)
     pthread_mutex_unlock(&s->lock);
 }
 
+/* Completes a job that never reached (or has been taken off) the device. Lock held. */
+static void finish_off_device(struct qcel_server *s, struct qcel_jobrec *j, uint16_t status, uint64_t now)
+{
+    struct qcel_cqe c = { 0, status, 0, 0 };
+    j->state = J_RUNNING;
+    j->sg_slot = 0xff;
+    s->ctx[j->ctx_slot].running++;
+    qcel_complete_job(s, j, &c, now);
+}
+
+int qcel_ctx_kill(struct qcel_server *s, int slot)
+{
+    struct qcel_ctxrec *c;
+    unsigned i;
+    int rc = 0;
+    pthread_mutex_lock(&s->lock);
+    c = ctx_of(s, slot);
+    if (!c || c->closing || c->killed) { rc = ESRCH; goto out; }
+    c->killed = 1;
+    s->kills++;
+    for (i = 0; i < QCEL_MAX_JOBS; i++) {
+        struct qcel_jobrec *j = &s->jobs[i];
+        if (j->state == J_QUEUED && j->ctx_slot == slot) {
+            (void)qcel_queue_cancel(&s->queue, &j->node);
+            finish_off_device(s, j, QCEL_E_CTX_KILLED, s->dev.ops->read_cycles(&s->dev));
+        } else if (j->state == J_RUNNING && j->ctx_slot == slot) {
+            j->killed = 1; /* reports CTX_KILLED when the device is done with it */
+        }
+    }
+    retune(s);
+    qcel_log(SLOG2_WARNING, "context %llu killed", (unsigned long long)c->id);
+out:
+    pthread_mutex_unlock(&s->lock);
+    return rc;
+}
+
+void qcel_stats_fill(struct qcel_server *s, qcel_stats_t *out)
+{
+    unsigned i, by[256] = { 0 };
+    int p;
+    pthread_mutex_lock(&s->lock);
+    out->hdr.abi_major = QCEL_ABI_MAJOR; out->hdr.abi_minor = QCEL_ABI_MINOR; out->hdr.size = sizeof *out;
+    for (i = 0; i < QCEL_MAX_CTX; i++) if (s->ctx[i].used && !s->ctx[i].closing) out->contexts++;
+    for (i = 0; i < QCEL_MAX_BUFS; i++) if (s->bufs.bufs[i].used) out->buffers++;
+    out->queued = s->queue.count;
+    out->running = s->dev.jobs.n;
+    for (i = 0; i < QCEL_MAX_JOBS; i++) if (s->jobs[i].state == J_QUEUED) by[s->jobs[i].prio]++;
+    for (p = 255; p >= 0 && out->n_prio < QCEL_STATS_PRIOS; p--) {
+        if (by[p]) { out->queued_by_prio[out->n_prio].prio = (uint32_t)p; out->queued_by_prio[out->n_prio].count = by[p]; out->n_prio++; }
+    }
+    out->jobs_done = s->completed - s->failed;
+    out->jobs_failed = s->failed;
+    out->faults = s->dev.faults;
+    out->resets = s->dev.resets;
+    out->kills = s->kills;
+    pthread_mutex_unlock(&s->lock);
+}
+
+#ifdef QCEL_TEST_HOOKS
+int qcel_test_hook(struct qcel_server *s, int slot, uint32_t kind, uint64_t arg)
+{
+    int rc = 0;
+    if (kind == QCEL_TEST_KILL_SELF) return qcel_ctx_kill(s, slot);
+    pthread_mutex_lock(&s->lock);
+    if (kind >= QCEL_TEST_HANG && kind <= QCEL_TEST_IRQ_STORM) {
+        rc = s->dev.ops->inject_fault ? -s->dev.ops->inject_fault(&s->dev, kind, arg) : ENOTSUP;
+    } else if (kind == QCEL_TEST_BUDGET_ONE) {
+        s->test_budget_one = 1;
+    } else if (kind == QCEL_TEST_BAD_DESC) {
+        s->test_bad_desc = 1;
+    } else {
+        rc = EINVAL;
+    }
+    pthread_mutex_unlock(&s->lock);
+    return rc;
+}
+#endif
+
+/* ---- watchdog ---- */
+
+#define WD_POLL_NS 20000000L   /* how often the counter is sampled */
+#define WD_STALL_POLLS 25u     /* samples without device progress, with work in flight, that mean a hang */
+#define WD_MARGIN 4u           /* in-flight work may take this many times its estimate (device cycles) */
+
+/* Resets the device and fails everything on it. Lock held. */
+static void fail_all(struct qcel_server *s)
+{
+    struct qcel_cqe out[QCEL_MAX_INFLIGHT];
+    uint32_t ctx[QCEL_MAX_INFLIGHT];
+    uint64_t now;
+    int n, i;
+    n = qcel_dev_reset_fail(&s->dev, out, ctx);
+    now = s->dev.ops->read_cycles(&s->dev);
+    for (i = 0; i < n; i++)
+        if (ctx[i] >= 1 && ctx[i] <= QCEL_MAX_JOBS && s->jobs[ctx[i] - 1].state == J_RUNNING)
+            qcel_complete_job(s, &s->jobs[ctx[i] - 1], &out[i], now);
+    pthread_cond_broadcast(&s->done);
+    pthread_cond_signal(&s->kick);
+}
+
+/* A job on the device must make progress: either the cycle counter advances, or the work in flight
+   stays within its estimate times a margin. Otherwise the device is reset and the in-flight jobs fail
+   with QCEL_E_RESET; contexts, buffers and queued jobs are untouched. */
+static void *watchdog(void *arg)
+{
+    struct qcel_server *s = arg;
+    uint64_t last = 0;
+    unsigned stalled = 0;
+    for (;;) {
+        struct timespec ts = { 0, WD_POLL_NS };
+        nanosleep(&ts, NULL);
+        pthread_mutex_lock(&s->lock);
+        if (s->dev.jobs.n == 0) {
+            stalled = 0;
+        } else {
+            uint64_t c = s->dev.ops->read_cycles(&s->dev), budget = 0, first = UINT64_MAX;
+            unsigned i;
+            int expired = 0;
+            for (i = 0; i < QCEL_MAX_JOBS; i++) {
+                const struct qcel_jobrec *j = &s->jobs[i];
+                if (j->state != J_RUNNING) continue;
+                budget += j->est * WD_MARGIN + s->dev.cost.job_overhead;
+                if (j->start_cycles < first) first = j->start_cycles;
+            }
+            if (c != last) { last = c; stalled = 0; } else stalled++;
+            if (first != UINT64_MAX && c > first && c - first > budget) expired = 1;
+            if (stalled >= WD_STALL_POLLS) expired = 1;
+            if (expired) {
+                qcel_log(SLOG2_ERROR, "watchdog: device made no progress within budget, resetting (%u jobs in flight)", s->dev.jobs.n);
+                fail_all(s);
+                stalled = 0;
+            }
+        }
+        pthread_mutex_unlock(&s->lock);
+    }
+    return NULL;
+}
+
 int qcel_jobs_init(struct qcel_server *s)
 {
     pthread_attr_t at;
@@ -522,6 +673,14 @@ int qcel_jobs_init(struct qcel_server *s)
     sp.sched_priority = DISPATCH_IDLE_PRIO;
     pthread_attr_setschedparam(&at, &sp);
     rc = pthread_create(&s->dispatcher, &at, dispatcher, s);
+    pthread_attr_destroy(&at);
+    if (rc) return -rc;
+    pthread_attr_init(&at);
+    pthread_attr_setinheritsched(&at, PTHREAD_EXPLICIT_SCHED);
+    pthread_attr_setschedpolicy(&at, SCHED_FIFO);
+    sp.sched_priority = 150; /* above the dispatcher, below the interrupt threads */
+    pthread_attr_setschedparam(&at, &sp);
+    rc = pthread_create(&s->watchdog, &at, watchdog, s);
     pthread_attr_destroy(&at);
     return -rc;
 }

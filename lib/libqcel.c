@@ -93,3 +93,19 @@ int qcel_set_event(int fd, const struct sigevent *ev)
 {
     return devctl(fd, DCMD_QCEL_SET_EVENT, (void *)(uintptr_t)ev, sizeof *ev, NULL);
 }
+
+int qcel_stats(int fd, qcel_stats_t *out)
+{
+    return devctl(fd, DCMD_QCEL_STATS, out, sizeof *out, NULL);
+}
+
+#ifdef QCEL_TEST_HOOKS
+int qcel_test(int fd, uint32_t kind, uint64_t arg)
+{
+    qcel_test_t m;
+    INIT(m);
+    m.kind = kind;
+    m.arg = arg;
+    return devctl(fd, DCMD_QCEL_TEST, &m, sizeof m, NULL);
+}
+#endif

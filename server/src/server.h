@@ -33,7 +33,7 @@ struct qcel_sbuf {
 
 /* One per open() of /dev/qcel/N. */
 struct qcel_ctxrec {
-    uint8_t used, closing, has_event;
+    uint8_t used, closing, has_event, killed;
     uint32_t id;
     unsigned nbufs, njobs, running;
     struct sigevent ev;
@@ -44,14 +44,15 @@ enum { J_FREE, J_QUEUED, J_RUNNING, J_DONE };
 
 struct qcel_jobrec {
     qcel_qnode node;           /* first, so a queue node casts back to its job */
-    uint8_t state, orphan, sg_slot, prio;
+    uint8_t state, orphan, sg_slot, prio, killed;
     int ctx_slot;
     uint64_t id;               /* client-visible, never reused */
     uint16_t op;
     uint32_t buf[3], len[3];
     uint64_t off[3];
     uint32_t dims[6];
-    uint64_t est, submit_cycles, cycles, wait_cycles;
+    uint64_t est, submit_cycles, start_cycles, cycles, wait_cycles, done_seq;
+    uint32_t queue_jumps;
     uint16_t status;
     int has_waiter;
     rcvid_t waiter;
@@ -76,7 +77,9 @@ struct qcel_server {
     uint64_t next_job_id, imported_bytes, sg_busy;
     uint32_t next_buf_id, next_ctx_id;
     struct qcel_dmabuf sg;    /* scatter-gather tables, one set per in-flight slot */
-    pthread_t dispatcher;
+    pthread_t dispatcher, watchdog;
+    uint64_t done_seq, kills;
+    uint32_t test_budget_one, test_bad_desc; /* one-shot failure forcing (test hooks) */
     pthread_cond_t kick;      /* queue or capacity changed */
 };
 
@@ -97,6 +100,14 @@ int qcel_ctx_set_event(struct qcel_server *s, int slot, rcvid_t rcvid, const str
 void qcel_complete_job(struct qcel_server *s, struct qcel_jobrec *j, const struct qcel_cqe *cqe, uint64_t now);
 /* Interrupt-thread entry: drains and completes jobs. */
 void qcel_on_irq(void *arg, int vector);
+
+/* Stops a context as the confinement layer would on a stray DMA: its queued jobs complete as
+   QCEL_E_CTX_KILLED, its running ones report it when they finish, and it can submit nothing more. */
+int qcel_ctx_kill(struct qcel_server *s, int slot);
+void qcel_stats_fill(struct qcel_server *s, qcel_stats_t *out);
+#ifdef QCEL_TEST_HOOKS
+int qcel_test_hook(struct qcel_server *s, int slot, uint32_t kind, uint64_t arg);
+#endif
 
 /* Confinement hook points (no-ops until the IOMMU work): called with the lock held. */
 int qcel_hook_map(struct qcel_server *s, const struct qcel_sbuf *b);
