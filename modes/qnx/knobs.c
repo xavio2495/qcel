@@ -26,22 +26,22 @@ static void note(qcel_knob_report *r, const char *fmt, ...)
     r->n++;
 }
 
-/* The basename of a process's executable, from the process filesystem. 0 if it cannot be read. */
+/* The basename of a process's executable, from /proc/<pid>/exefile. 0 if it cannot be read. */
 static int exe_name(pid_t pid, char *out, size_t cap)
 {
-    char path[48];
-    struct { procfs_debuginfo info; char buff[PATH_MAX]; } dbg;
-    int fd, rc;
+    char path[48], buf[PATH_MAX];
+    int fd;
+    ssize_t n;
     const char *base, *slash;
 
-    snprintf(path, sizeof path, "/proc/%d/as", (int)pid);
+    snprintf(path, sizeof path, "/proc/%d/exefile", (int)pid);
     fd = open(path, O_RDONLY);
     if (fd < 0) return 0;
-    memset(&dbg, 0, sizeof dbg);
-    rc = devctl(fd, DCMD_PROC_MAPDEBUG_BASE, &dbg, sizeof dbg, NULL);
+    n = read(fd, buf, sizeof buf - 1);
     close(fd);
-    if (rc != 0) return 0;
-    base = dbg.info.path;
+    if (n <= 0) return 0;
+    buf[n] = '\0';
+    base = buf;
     slash = strrchr(base, '/');
     if (slash) base = slash + 1;
     if (!*base || strlen(base) >= cap) return 0;

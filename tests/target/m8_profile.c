@@ -35,7 +35,10 @@ int main(int argc, char **argv)
         qcel_submit_t r;
         qcel_wait_t w;
         int want_big = !strcmp(argv[2], "e2big"), got_big, good;
-        if (qbuf_new(fd, &gi, 65536) || qbuf_new(fd, &gw, 65536) || qbuf_new(fd, &go, 65536)) { printf("PROFILE setup: FAIL\n"); return 2; }
+        int e = qbuf_new(fd, &gi, 65536);
+        if (!e) e = qbuf_new(fd, &gw, 65536);
+        if (!e) e = qbuf_new(fd, &go, 65536);
+        if (e) { printf("PROFILE setup: FAIL (%s)\n", strerror(e)); return 2; }
         memset(&r, 0, sizeof r);
         r.op = QCEL_OP_GEMM_INT8;
         r.in.buf_id = gi.id; r.in.len = 65536; r.wt.buf_id = gw.id; r.wt.len = 65536; r.out.buf_id = go.id; r.out.len = 65536;

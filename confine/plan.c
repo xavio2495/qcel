@@ -93,6 +93,13 @@ static int build(const qcel_manifest *m, const qcel_pci_facts *f, qcel_plan *p)
     /* Putting the device behind the IOMMU window needs the smmuman attach ability; confine = none does not. */
     if (!m->confine_none && (rc = push(p, QCEL_AB_NAMED, 0, 0, "smmu/attach"))) return rc;
 
+    /* An accelerator driver imports client buffers: it locks them in memory, and maps them into the device's IOMMU context.
+       Both were observed with secpolgenerate on a driver serving real clients; neither is needed by a driver that has no accelerator. */
+    if (m->has_accel) {
+        if ((rc = push(p, QCEL_AB_NAMED, 0, 0, "mem_lock"))) return rc;
+        if (!m->confine_none && (rc = push(p, QCEL_AB_NAMED, 0, 0, "smmu/target"))) return rc;
+    }
+
     for (i = 0; i < m->n_abilities; i++) {
         const char *a = m->abilities[i];
         unsigned k, ok = 0;

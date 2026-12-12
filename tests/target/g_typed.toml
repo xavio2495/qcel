@@ -1,0 +1,11 @@
+# Mode file for the typed-client profile check against the real server.
+[mode.lab]
+accel.clk_div = 2
+accel.queue_depth = 2
+accel.max_job_cycles = 1_000_000
+
+[profile.m8_client_t.lab]
+accel.max_job_cycles = 100_000
+
+[policy]
+default = "lab"

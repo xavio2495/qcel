@@ -34,7 +34,14 @@ enforce_cmds() {   # args: own BAR, foreign BAR, foreign interrupt
     "on -T g5_client_t /proc/boot/g5_client | grep -q 'type = g5_client_t' && on -T g5_client_t /proc/boot/g5_client | grep -q 'accel.max_job_cycles = 400000'; echo \"SECURE g5-typed-client-gets-its-profile: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"" \
     "cp /proc/boot/g5_client /tmp/blue_client; on -T g5_client_t /tmp/blue_client | grep -q 'type = g5_client_t' && on -T g5_client_t /tmp/blue_client | grep -q 'accel.max_job_cycles = 400000'; echo \"SECURE g5-renamed-binary-same-profile: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"" \
     "on -T g5_other_t /proc/boot/g5_client | grep -q 'type = g5_other_t' && on -T g5_other_t /proc/boot/g5_client | grep -q 'no profile for this type'; echo \"SECURE g5-other-type-has-none: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"" \
-    "slay qcel-modes; sleep 1; echo stopped"
+    "slay qcel-modes; sleep 1; echo stopped" \
+    "on -T qcel_drv_t /proc/boot/qcel-server --manifest /proc/boot/m8_typed.manifest 2>/tmp/s2.log & sleep 3; echo server" \
+    "on -T qcel_modes_t /proc/boot/qcel-modes --modes /proc/boot/g_typed.toml --server /dev/qcel/0 --tick-ms 100 2>/tmp/m2.log & sleep 2; echo daemon" \
+    "on -T m8_client_t /proc/boot/m8_profile check e2big >/tmp/p1.out 2>&1; echo \"SECURE typed-profile-refuses-a-big-job: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"" \
+    "cp /proc/boot/m8_profile /tmp/m8_blue; on -T m8_client_t /tmp/m8_blue check e2big >/tmp/p2.out 2>&1; echo \"SECURE typed-profile-follows-the-type-not-the-binary: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"" \
+    "/proc/boot/m8_profile check ok >/tmp/p3.out 2>&1; echo \"SECURE untyped-client-is-not-limited: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"" \
+    "slay qcel-modes; slay qcel-server; sleep 1; echo stopped2" \
+    "for f in /tmp/s2.log /tmp/m2.log /tmp/p1.out /tmp/p2.out /tmp/p3.out; do tail -6 \$f | sed \"s|^|LOG \$f: |\"; done"
 }
 mapfile -t learn_cmds < <(enforce_cmds 0xfeb95000 0xfea00000 257)
 "$root/image/m0/session.sh" \
@@ -86,9 +93,9 @@ foreign_bar=0xfea00000          # edu's BAR0 in this machine
 foreign_irq=$(( ${irqs[0]} - 1 ))
 mapfile -t cmds < <(enforce_cmds "$bar" "$foreign_bar" "$foreign_irq")
 out=$("$root/image/m0/session.sh" "${cmds[@]}" 2>&1 | tr -d '\r')
-printf '%s\n' "$out" | grep -E '^(SECURE|H5) '
+printf '%s\n' "$out" | grep -E '^(SECURE|H5|LOG) '
 fails=$(printf '%s\n' "$out" | grep -cE '^(SECURE|H5) .*: FAIL')
 n=$(printf '%s\n' "$out" | grep -cE '^(SECURE [a-z0-9-]+|H5 (own|foreign)[a-z-]*): ')
-[ "$n" -eq 10 ] || { echo "SECURE harness: FAIL (got $n of 10 checks)"; printf '%s\n' "$out" | tail -25; exit 2; }
+[ "$n" -eq 13 ] || { echo "SECURE harness: FAIL (got $n of 13 checks)"; printf '%s\n' "$out" | tail -25; exit 2; }
 echo "SECURE result: $([ "$fails" -eq 0 ] && echo PASS || echo FAIL) ($fails failed)"
 [ "$fails" -eq 0 ]
