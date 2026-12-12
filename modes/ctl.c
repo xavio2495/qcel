@@ -30,15 +30,18 @@ unsigned qcel_cfg_plan(const qcel_ctl_cfg *from, const qcel_ctl_cfg *to, qcel_ct
     qcel_ctl_cfg cur = *from;
     unsigned n = 0;
 
-    /* Each knob changes at most once, so there are at most four steps. */
-    if (to->max_job_cycles < cur.max_job_cycles) { cur.max_job_cycles = to->max_job_cycles; steps[n++] = cur; } /* before the clock slows */
-    if (to->clk_div > cur.clk_div) { cur.clk_div = to->clk_div; steps[n++] = cur; }                            /* slow the clock */
-    if (to->clk_div < cur.clk_div) { cur.clk_div = to->clk_div; steps[n++] = cur; }                            /* speed it up */
-    if (to->queue_depth < cur.queue_depth) { cur.queue_depth = to->queue_depth; steps[n++] = cur; }            /* what shrinks */
+    /* Each knob changes at most once, so there are at most four steps. Everything that relieves the system comes
+       first (a shorter longest job, a faster clock, a shallower queue, a shorter batch window), then what costs
+       capacity: the slower clock, and last the longer job limit, deeper queue and longer batch window. This keeps
+       "shrink the job limit before slowing the clock" and "speed the clock before growing the queue or batch". */
+    if (to->max_job_cycles < cur.max_job_cycles) { cur.max_job_cycles = to->max_job_cycles; steps[n++] = cur; }
+    if (to->clk_div < cur.clk_div) { cur.clk_div = to->clk_div; steps[n++] = cur; }
+    if (to->queue_depth < cur.queue_depth) { cur.queue_depth = to->queue_depth; steps[n++] = cur; }
     if (to->batch_window < cur.batch_window) { cur.batch_window = to->batch_window; steps[n++] = cur; }
-    if (to->queue_depth > cur.queue_depth) { cur.queue_depth = to->queue_depth; steps[n++] = cur; }            /* what grows, after the clock */
+    if (to->clk_div > cur.clk_div) { cur.clk_div = to->clk_div; steps[n++] = cur; }
+    if (to->max_job_cycles > cur.max_job_cycles) { cur.max_job_cycles = to->max_job_cycles; steps[n++] = cur; }
+    if (to->queue_depth > cur.queue_depth) { cur.queue_depth = to->queue_depth; steps[n++] = cur; }
     if (to->batch_window > cur.batch_window) { cur.batch_window = to->batch_window; steps[n++] = cur; }
-    if (to->max_job_cycles > cur.max_job_cycles) { cur.max_job_cycles = to->max_job_cycles; steps[n++] = cur; } /* longest jobs last */
     return n;
 }
 

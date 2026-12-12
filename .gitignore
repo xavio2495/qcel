@@ -16,3 +16,4 @@ o-*/
 build/
 *.sdp
 qnxsdp-env.sh
+__pycache__/

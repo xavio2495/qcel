@@ -85,10 +85,10 @@ static const char *cur(void) { return mf.mode[ctl.cur].name; }
 /* ---- the transition plan ---- */
 static int rank_of(const qcel_ctl_cfg *a, const qcel_ctl_cfg *b)
 {
-    if (a->max_job_cycles != b->max_job_cycles) return b->max_job_cycles < a->max_job_cycles ? 0 : 7;
-    if (a->clk_div != b->clk_div) return b->clk_div > a->clk_div ? 1 : 2;
-    if (a->queue_depth != b->queue_depth) return b->queue_depth < a->queue_depth ? 3 : 5;
-    return b->batch_window < a->batch_window ? 4 : 6;
+    if (a->max_job_cycles != b->max_job_cycles) return b->max_job_cycles < a->max_job_cycles ? 0 : 5;   /* shrink first, grow later */
+    if (a->clk_div != b->clk_div) return b->clk_div < a->clk_div ? 1 : 4;                              /* speed early, slow later */
+    if (a->queue_depth != b->queue_depth) return b->queue_depth < a->queue_depth ? 2 : 6;
+    return b->batch_window < a->batch_window ? 3 : 7;
 }
 
 static void plan(void)

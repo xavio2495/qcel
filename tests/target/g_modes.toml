@@ -1,0 +1,44 @@
+# Mode file for the on-target daemon checks.
+[mode.eco]
+accel.clk_div = 8
+accel.queue_depth = 1
+accel.max_job_cycles = 300_000
+cpu.dvfs = "semi-auto:low"
+
+[mode.lab]
+accel.clk_div = 2
+accel.queue_depth = 2
+accel.max_job_cycles = 1_000_000
+accel.batch_window = "1ms"
+cpu.dvfs = "semi-auto:medium"
+advice.variant = "medium"
+sched.x2_confine_launch = { prio = 25, runmask = "0x1" }
+
+[mode.lab-sporadic]
+accel.clk_div = 2
+accel.queue_depth = 2
+accel.max_job_cycles = 1_000_000
+sched.x2_confine_launch = { prio = 30, sporadic = { budget = "2ms", period = "10ms", low = 10 } }
+
+[mode.lab-missing]
+accel.clk_div = 2
+accel.queue_depth = 2
+accel.max_job_cycles = 1_000_000
+sched.no_such_process = { prio = 20 }
+
+[profile.uid_0.lab]
+accel.max_job_cycles = 500_000
+accel.batch_window = "0"
+advice.variant = "small"
+
+[policy]
+thermal.enter = 70000
+thermal.exit = 60000
+thermal.mode = "quiet"
+power.battery = "eco"
+default = "balanced"
+dwell = 3
+rate.max = 3
+rate.window = 20
+operator.uid = 0
+machine.carrying = "deadline-first"

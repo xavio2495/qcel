@@ -22,8 +22,9 @@ typedef struct { uint32_t clk_div, queue_depth; uint64_t max_job_cycles, batch_w
 void qcel_cfg_of(qcel_ctl_cfg *out, const qcel_mode *m);
 
 /* One step of a transition changes exactly one knob. Returns the number of steps (0 when nothing differs).
-   Order, from the safe-order rules: shrink max_job_cycles; slow the clock; speed the clock; shrink the batch
-   window and queue depth; grow them; grow max_job_cycles. At most QCEL_CTL_MAX_STEPS. */
+   Order (agreed with the server's own planner): what relieves first (shrink max_job_cycles, speed the clock, shrink
+   queue depth, shrink batch window), then what costs capacity (slow the clock, grow max_job_cycles, grow queue depth,
+   grow batch window). At most QCEL_CTL_MAX_STEPS. */
 #define QCEL_CTL_MAX_STEPS 4
 unsigned qcel_cfg_plan(const qcel_ctl_cfg *from, const qcel_ctl_cfg *to, qcel_ctl_cfg steps[QCEL_CTL_MAX_STEPS]);
 

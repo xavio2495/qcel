@@ -60,6 +60,7 @@ checks=(
   "x2-refuses-bad-manifest|/proc/boot/qcel-confine /proc/boot/none.manifest -- /proc/boot/x2_confine_launch exit 0; [ \$? -eq 125 ]"
   "x2-confined-server-selftest|/proc/boot/qcel-confine /proc/boot/x2_simnpu.manifest -- /proc/boot/qcel-server --manifest /proc/boot/x2_simnpu.manifest --selftest 10000 | grep -q '^SELFTEST PASS'"
   "x2-confined-server-devctl|/proc/boot/qcel-confine /proc/boot/x2_simnpu.manifest -- /proc/boot/qcel-server --manifest /proc/boot/x2_simnpu.manifest & sleep 3; /proc/boot/m2_devctl; rc=\$?; slay -f qcel-server; exit \$rc"
+  "g-modes-daemon|ksh /proc/boot/g_modes.sh | tee /tmp/gm.out | grep -q '^GMODES result: PASS'"
 )
 cmds=()
 for c in "${checks[@]}"; do
