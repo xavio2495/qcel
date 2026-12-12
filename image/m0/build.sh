@@ -21,7 +21,7 @@ for src in "$here"/../../tests/target/*.c; do
   [ -e "$src" ] || continue
   bin="$vm/bin/$(basename "$src" .c)"
   qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -DQCEL_TEST_HOOKS \
-      -o "$bin" "$src" -lsmmu -lpci
+      -o "$bin" "$src" -lsmmu -lpci -lsecpol
   echo "[perms=0755] $(basename "$bin")=$bin" >> "$vm/local/snippets/ifs_files.custom.tests"
 done
 # Tools (qcel-ctl and friends), same flags
