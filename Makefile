@@ -23,7 +23,7 @@ fuzz-smoke: $(FUZZ)
 fuzz-run-%: tests/fuzz/fuzz_%.c $(CORE)
 	@mkdir -p build/corpus_$*
 	clang -std=c99 -g -O1 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all -o build/fuzz_$* $< $(CORE)
-	@build/fuzz_$* -runs=$(FUZZ_RUNS) -seed=1 -dict=tests/fuzz/fuzz.dict build/corpus_$* tests/fuzz/corpus/fuzz_$* > build/fuzz_$*.log 2>&1 \
+	@build/fuzz_$* -runs=$(FUZZ_RUNS) -seed=1 -dict=tests/fuzz/fuzz.dict build/corpus_$* $(wildcard tests/fuzz/corpus/fuzz_$*) > build/fuzz_$*.log 2>&1 \
 	  || { tail -30 build/fuzz_$*.log; exit 1; }
 	@echo "$*: $$(grep 'cov:' build/fuzz_$*.log | tail -1)"
 
