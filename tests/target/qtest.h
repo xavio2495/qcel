@@ -11,6 +11,7 @@
 #include <sys/neutrino.h>
 #include <unistd.h>
 #include "../../lib/libqcel.c"
+#include "qnum.h"
 
 #define HANG_BOUND_NS 20000000000ull /* only detects a hung test; no check depends on elapsed time */
 

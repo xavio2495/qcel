@@ -29,6 +29,10 @@ FUZZ_RUNS ?= 200000
 FUZZ = $(patsubst tests/fuzz/fuzz_%.c,fuzz-run-%,$(wildcard tests/fuzz/fuzz_*.c))
 fuzz-smoke: $(FUZZ)
 
+# longer runs for the nightly gate: 1M iterations each
+fuzz-long:
+	$(MAKE) fuzz-smoke FUZZ_RUNS=1000000
+
 fuzz-run-%: tests/fuzz/fuzz_%.c $(CORE)
 	@mkdir -p build/corpus_$*
 	clang -std=c99 -g -O1 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all -o build/fuzz_$* $< $(CORE)
@@ -42,4 +46,4 @@ cppcheck:
 clean:
 	rm -rf build
 
-.PHONY: cli-test fuzz-smoke sanitize test cppcheck clean
+.PHONY: cli-test fuzz-long fuzz-smoke sanitize test cppcheck clean

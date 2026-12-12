@@ -78,7 +78,7 @@ struct qcel_server {
     uint32_t next_buf_id, next_ctx_id;
     struct qcel_dmabuf sg;    /* scatter-gather tables, one set per in-flight slot */
     pthread_t dispatcher, watchdog;
-    uint64_t done_seq, kills;
+    uint64_t done_seq, kills, spurious;
     uint32_t test_budget_one, test_bad_desc; /* one-shot failure forcing (test hooks) */
     pthread_cond_t kick;      /* queue or capacity changed */
 };
@@ -89,7 +89,7 @@ struct qcel_server {
 int qcel_jobs_init(struct qcel_server *s);   /* starts the dispatcher thread */
 int qcel_ctx_open(struct qcel_server *s, int *slot);
 void qcel_ctx_close(struct qcel_server *s, int slot);
-int qcel_buf_import(struct qcel_server *s, int slot, uint64_t handle, uint64_t size, uint32_t flags, uint32_t *buf_id);
+int qcel_buf_import(struct qcel_server *s, int slot, int client_pid, uint64_t handle, uint64_t size, uint32_t flags, uint32_t *buf_id);
 int qcel_buf_release(struct qcel_server *s, int slot, uint32_t buf_id);
 int qcel_job_submit(struct qcel_server *s, int slot, int prio, const qcel_submit_t *w, uint64_t *job_id, uint64_t *est);
 /* 0 and *out filled; -1 when the reply is deferred until the job completes; else an errno */

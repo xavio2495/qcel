@@ -50,10 +50,20 @@ static int s_probe(struct qcel_dev *d)
     return 0;
 }
 
+/* Puts the device in its power-on state: a restarted server may find it mid-job. */
+static int hw_reset(struct qcel_dev *d)
+{
+    int i;
+    wr(d, R_CTRL, CTRL_RESET);
+    for (i = 0; i < RESET_POLLS && (rd(d, R_STATUS) & ST_RESETTING); i++) ;
+    return (rd(d, R_STATUS) & ST_RESETTING) ? -EIO : 0;
+}
+
 static int s_init_rings(struct qcel_dev *d)
 {
     struct snpu *p = d->priv;
     if (!d->ring_va || !d->cq_va || (d->ring_bus & 63u) || (d->cq_bus & 15u)) return -EINVAL;
+    if (hw_reset(d)) return -EIO;
     wr(d, R_CTRL, 0);
     wr(d, R_RING_LO, (uint32_t)d->ring_bus);
     wr(d, R_RING_HI, (uint32_t)(d->ring_bus >> 32));
@@ -103,12 +113,8 @@ static int s_drain(struct qcel_dev *d, struct qcel_cqe *out, int max)
 
 static int s_reset(struct qcel_dev *d)
 {
-    int i;
-    wr(d, R_CTRL, CTRL_RESET);
-    for (i = 0; i < RESET_POLLS && (rd(d, R_STATUS) & ST_RESETTING); i++) ;
-    if (rd(d, R_STATUS) & ST_RESETTING) return -EIO;
     memset(d->cq_va, 0, (size_t)d->ring_size * CQE_BYTES);
-    return s_init_rings(d);
+    return s_init_rings(d); /* resets the hardware first */
 }
 
 static int s_knob(struct qcel_dev *d, enum qcel_knob k, uint32_t v)

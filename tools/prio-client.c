@@ -15,10 +15,16 @@ int main(int argc, char **argv)
     struct qbuf in, out;
     qcel_caps_t caps;
 
-    if (argc < 3) { fprintf(stderr, "usage: prio-client <priority> <jobs> [outstanding<=16]\n"); return 2; }
-    prio = atoi(argv[1]); jobs = (unsigned)atoi(argv[2]);
-    if (argc > 3) outstanding = (unsigned)atoi(argv[3]);
-    if (jobs == 0 || outstanding == 0 || outstanding > 16 || pthread_setschedprio(pthread_self(), prio) != 0) return 2;
+    unsigned long long n;
+    if (argc < 3 || argc > 4 || qnum(argv[1], 1, 255, &n)) { fprintf(stderr, "usage: prio-client <priority 1..255> <jobs >=1> [outstanding 1..16]\n"); return 2; }
+    prio = (int)n;
+    if (qnum(argv[2], 1, 100000000ull, &n)) { fprintf(stderr, "prio-client: jobs must be a number from 1 to 100000000\n"); return 2; }
+    jobs = (unsigned)n;
+    if (argc > 3) {
+        if (qnum(argv[3], 1, 16, &n)) { fprintf(stderr, "prio-client: outstanding must be 1..16\n"); return 2; }
+        outstanding = (unsigned)n;
+    }
+    if (pthread_setschedprio(pthread_self(), prio) != 0) { fprintf(stderr, "prio-client: cannot set priority %d\n", prio); return 2; }
     if (qcel_open("/dev/qcel/0", &fd) || qcel_caps(fd, &caps) || qbuf_new(fd, &in, 4096) || qbuf_new(fd, &out, 4096)) return 1;
     for (i = 0; i < 64 * 16; i++) in.mem[i] = (int8_t)(i * 5);
 

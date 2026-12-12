@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <string.h>
+#include <time.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #include "include/qcel/qcel.h"
@@ -25,6 +26,20 @@ int qcel_open(const char *path, int *fd)
     if (rc) { close(f); return rc; }
     *fd = f;
     return 0;
+}
+
+int qcel_reopen(int *fd, const char *path)
+{
+    int rc = EAGAIN, f, tries;
+    if (!fd || !path) return EINVAL;
+    if (*fd >= 0) { close(*fd); *fd = -1; }
+    for (tries = 0; tries < 300; tries++) { /* the supervisor needs a moment to bring the driver back */
+        struct timespec ts = { 0, 50 * 1000 * 1000 };
+        rc = qcel_open(path, &f);
+        if (rc == 0) { *fd = f; return 0; }
+        nanosleep(&ts, NULL);
+    }
+    return rc;
 }
 
 int qcel_caps(int fd, qcel_caps_t *out)

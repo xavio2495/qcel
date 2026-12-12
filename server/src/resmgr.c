@@ -1,4 +1,5 @@
 #include "server.h"
+#include "../../core/qcel_devctl.h"
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,25 +40,6 @@ static void ocb_free(iofunc_ocb_t *ocb)
     free(o);
 }
 
-/* Commands, matched without the size bits so a client built against an older ABI minor (whose structs
-   were shorter) still reaches the right handler. `min` is the size at ABI 1.0, `cur` the size now. */
-#define DCMD_ID(d) ((uint32_t)(d) & 0xC000FFFFu)
-static const struct { uint32_t id; size_t min, cur; int reads; } cmds[] = {
-    { DCMD_ID(DCMD_QCEL_VERSION), sizeof(qcel_version_t), sizeof(qcel_version_t), 0 },
-    { DCMD_ID(DCMD_QCEL_CAPS), 64, sizeof(qcel_caps_t), 0 },
-    { DCMD_ID(DCMD_QCEL_IMPORT), sizeof(qcel_import_t), sizeof(qcel_import_t), 1 },
-    { DCMD_ID(DCMD_QCEL_RELEASE), sizeof(qcel_release_t), sizeof(qcel_release_t), 1 },
-    { DCMD_ID(DCMD_QCEL_SUBMIT), sizeof(qcel_submit_t), sizeof(qcel_submit_t), 1 },
-    { DCMD_ID(DCMD_QCEL_WAIT), 48, sizeof(qcel_wait_t), 1 },
-    { DCMD_ID(DCMD_QCEL_POLL), sizeof(qcel_poll_t), sizeof(qcel_poll_t), 1 },
-    { DCMD_ID(DCMD_QCEL_CANCEL), sizeof(qcel_cancel_t), sizeof(qcel_cancel_t), 1 },
-    { DCMD_ID(DCMD_QCEL_STATS), sizeof(qcel_stats_t), sizeof(qcel_stats_t), 0 },
-    { DCMD_ID(DCMD_QCEL_SET_EVENT), sizeof(struct sigevent), sizeof(struct sigevent), 1 },
-#ifdef QCEL_TEST_HOOKS
-    { DCMD_ID(DCMD_QCEL_TEST), sizeof(qcel_test_t), sizeof(qcel_test_t), 1 },
-#endif
-};
-
 /* Largest payload any command can carry, for the local copy. */
 union payload {
     qcel_version_t version; qcel_caps_t caps; qcel_import_t import; qcel_release_t release;
@@ -67,30 +49,6 @@ union payload {
     qcel_test_t test;
 #endif
 };
-
-/* The declared size must be one this server knows for the command, fit the receive buffer, be fully
-   present in the message actually received (the client's claimed length is not trusted), and, for
-   structs that start with the common header, agree with the header. Returns the size, or 0. */
-static size_t payload_size(const resmgr_context_t *ctp, const io_devctl_t *msg, size_t *min_out, int *reads, const void *data, int has_hdr)
-{
-    unsigned i;
-    size_t size = get_device_size(msg->i.dcmd);
-    for (i = 0; i < sizeof cmds / sizeof cmds[0]; i++) {
-        if (cmds[i].id != DCMD_ID(msg->i.dcmd)) continue;
-        *min_out = cmds[i].min; *reads = cmds[i].reads;
-        if (size < cmds[i].min || size > cmds[i].cur || size > sizeof(union payload)) return 0;
-        if (sizeof(msg->i) + size > (size_t)ctp->msg_max_size || sizeof(msg->i) + size > MSG_MAX) return 0;
-        if ((size_t)msg->i.nbytes < size) return 0;
-        if (cmds[i].reads && (size_t)ctp->info.msglen < sizeof(msg->i) + size) return 0;
-        if (has_hdr && cmds[i].reads) {
-            qcel_hdr h;
-            memcpy(&h, data, sizeof h);
-            if (h.size != size || h.abi_major != QCEL_ABI_MAJOR) return 0;
-        }
-        return size;
-    }
-    return 0;
-}
 
 static int reply(resmgr_context_t *ctp, io_devctl_t *msg, size_t n)
 {
@@ -111,23 +69,36 @@ static int do_devctl(resmgr_context_t *ctp, io_devctl_t *msg, void *vocb)
     int status = iofunc_devctl_default(ctp, msg, ocb);
     void *data = _DEVCTL_DATA(msg->i);
     union payload m;
-    size_t size, min;
-    int rc, reads;
+    struct qcel_devctl_in in;
+    struct qcel_devctl_out dec;
+    size_t size;
+    int rc, v;
     if (status != _RESMGR_DEFAULT) return status;
 
-    /* reply-only commands (version, caps, stats) have no header to check; the rest start with one */
-    size = payload_size(ctp, msg, &min, &reads, data, DCMD_ID(msg->i.dcmd) != DCMD_ID(DCMD_QCEL_SET_EVENT));
-    if (size == 0) return DCMD_ID(msg->i.dcmd) == 0 ? ENOSYS : EINVAL;
+    /* every size and length here came from the client; the pure decoder decides whether to go on */
+    in.dcmd = msg->i.dcmd;
+    in.claimed = msg->i.nbytes > 0 ? (uint64_t)msg->i.nbytes : 0;
+    in.received = (size_t)ctp->info.msglen > sizeof(msg->i) ? (size_t)ctp->info.msglen - sizeof(msg->i) : 0;
+    in.room = (size_t)ctp->msg_max_size > sizeof(msg->i) ? (size_t)ctp->msg_max_size - sizeof(msg->i) : 0;
+#ifdef QCEL_TEST_HOOKS
+    in.test_hooks = 1;
+#else
+    in.test_hooks = 0;
+#endif
+    v = qcel_devctl_decode(&in, data, &dec);
+    if (v == QCEL_E_NOSPC) return ENOSYS;
+    if (v != QCEL_OK || dec.size > sizeof m) return EINVAL;
+    size = dec.size;
     memset(&m, 0, sizeof m);
-    if (reads) memcpy(&m, data, size);
+    if (dec.reads) memcpy(&m, data, size);
 
-    switch (DCMD_ID(msg->i.dcmd)) {
-    case DCMD_ID(DCMD_QCEL_VERSION):
+    switch (dec.cmd) {
+    case QCEL_CMD_VERSION:
         fill_hdr(&m.version.hdr, size);
         m.version.driver_major = DRIVER_MAJOR; m.version.driver_minor = DRIVER_MINOR;
         m.version.server_pid = (uint32_t)getpid();
         break;
-    case DCMD_ID(DCMD_QCEL_CAPS): {
+    case QCEL_CMD_CAPS: {
         const qcel_cost_params *p = &srv->dev.cost;
         qcel_caps_t *c = &m.caps;
         fill_hdr(&c->hdr, size);
@@ -145,41 +116,41 @@ static int do_devctl(resmgr_context_t *ctp, io_devctl_t *msg, void *vocb)
 #endif
             ;
         break; }
-    case DCMD_ID(DCMD_QCEL_STATS):
+    case QCEL_CMD_STATS:
         qcel_stats_fill(srv, &m.stats);
         break;
-    case DCMD_ID(DCMD_QCEL_IMPORT):
-        rc = qcel_buf_import(srv, slot, m.import.shm_handle, m.import.size, m.import.flags, &m.import.buf_id);
+    case QCEL_CMD_IMPORT:
+        rc = qcel_buf_import(srv, slot, (int)ctp->info.pid, m.import.shm_handle, m.import.size, m.import.flags, &m.import.buf_id);
         if (rc) return rc;
         break;
-    case DCMD_ID(DCMD_QCEL_RELEASE):
+    case QCEL_CMD_RELEASE:
         rc = qcel_buf_release(srv, slot, m.release.buf_id);
         if (rc) return rc;
         break;
-    case DCMD_ID(DCMD_QCEL_SUBMIT):
+    case QCEL_CMD_SUBMIT:
         rc = qcel_job_submit(srv, slot, ctp->info.priority, &m.submit, &m.submit.job_id, &m.submit.est_cycles);
         if (rc) return rc;
         break;
-    case DCMD_ID(DCMD_QCEL_WAIT):
+    case QCEL_CMD_WAIT:
         if (m.wait.timeout_ns != 0) return EINVAL;
         rc = qcel_job_wait(srv, slot, ctp->rcvid, m.wait.job_id, &m.wait);
         if (rc == -1) return _RESMGR_NOREPLY; /* answered when the job completes */
         if (rc) return rc;
         break;
-    case DCMD_ID(DCMD_QCEL_POLL):
+    case QCEL_CMD_POLL:
         rc = qcel_job_poll(srv, slot, m.poll.job_id, &m.poll.state);
         if (rc) return rc;
         break;
-    case DCMD_ID(DCMD_QCEL_CANCEL):
+    case QCEL_CMD_CANCEL:
         rc = qcel_job_cancel(srv, slot, m.cancel.job_id);
         if (rc) return rc;
         break;
-    case DCMD_ID(DCMD_QCEL_SET_EVENT):
+    case QCEL_CMD_SET_EVENT:
         rc = qcel_ctx_set_event(srv, slot, ctp->rcvid, &m.ev);
         if (rc) return rc;
         break;
 #ifdef QCEL_TEST_HOOKS
-    case DCMD_ID(DCMD_QCEL_TEST):
+    case QCEL_CMD_TEST:
         rc = qcel_test_hook(srv, slot, m.test.kind, m.test.arg);
         if (rc) return rc;
         break;
@@ -188,12 +159,8 @@ static int do_devctl(resmgr_context_t *ctp, io_devctl_t *msg, void *vocb)
         return ENOSYS;
     }
     /* reply with the same number of bytes the client sent room for, so an older (shorter) struct works */
-    if (DCMD_ID(msg->i.dcmd) == DCMD_ID(DCMD_QCEL_RELEASE) || DCMD_ID(msg->i.dcmd) == DCMD_ID(DCMD_QCEL_CANCEL) ||
-        DCMD_ID(msg->i.dcmd) == DCMD_ID(DCMD_QCEL_SET_EVENT)
-#ifdef QCEL_TEST_HOOKS
-        || DCMD_ID(msg->i.dcmd) == DCMD_ID(DCMD_QCEL_TEST)
-#endif
-        ) return reply(ctp, msg, 0);
+    if (dec.cmd == QCEL_CMD_RELEASE || dec.cmd == QCEL_CMD_CANCEL || dec.cmd == QCEL_CMD_SET_EVENT || dec.cmd == QCEL_CMD_TEST)
+        return reply(ctp, msg, 0);
     memcpy(data, &m, size);
     return reply(ctp, msg, size);
 }
