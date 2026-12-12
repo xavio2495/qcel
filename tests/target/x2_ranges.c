@@ -4,7 +4,9 @@
  * The launcher spawns itself held as "probe" and grants mem_phys on two ranges (edu BAR0 and the
  * AHCI BAR), either in ONE procmgr_ability call ("single") or in TWO calls ("split"), each with LOCK.
  * The probe then maps both ranges (must succeed) and the IOMMU registers (must fail).
- * Prints "X2 ...: PASS|FAIL" lines; exit 0 only if every check passes.
+ * Measured: one call with both ranges grants both; two calls return EOK but the second range is not granted.
+ * The launcher therefore groups ranges per ability. This test exits 0 only if both of those hold, so a
+ * kernel that starts accumulating ranges across calls shows up here. Prints "X2 ..." lines.
  */
 #include <errno.h>
 #include <inttypes.h>
@@ -112,5 +114,6 @@ int main(int argc, char **argv)
     if (mem_bar_of(PCI_VID_ANY, PCI_DID_ANY, PCI_CCODE_STORAGE_SATA_AHCI_IF, &b)) die("AHCI BAR", ENODEV);
     r1 = run(argv[0], "single", a, 0x100000, b, PAGE);
     r2 = run(argv[0], "split", a, 0x100000, b, PAGE);
-    return r1 || r2;
+    printf("X2 ranges: %s (one call grants both ranges; separate calls lose the second)\n", r1 == 0 && r2 != 0 ? "PASS" : "FAIL");
+    return !(r1 == 0 && r2 != 0);
 }

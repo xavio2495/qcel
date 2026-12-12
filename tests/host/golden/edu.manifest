@@ -9,4 +9,4 @@ window = "64M"
 confine = "open-contexts"
 [security]
 secpol_type = "qcel_drv_t"
-abilities = ["priority"]
+abilities = ["rsrcdbmgr"]

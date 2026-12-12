@@ -81,22 +81,15 @@ int main(int argc, char **argv)
     }
 #ifdef __QNXNTO__
     if (argc == 3 && !strcmp(argv[1], "--plan")) {
-        pci_devhdl_t h;
         int bad;
-        if (load_manifest(argv[2], &m) || qcel_resolve_facts(&m, &f, &h)) return 2;
-        pci_device_detach(h);
+        if (load_manifest(argv[2], &m) || qcel_resolve_facts(&m, &f)) return 2;
         bad = make_plan(&m, &f, &p);
         if (!bad) print_plan(&p);
         return bad ? 2 : 0;
     }
     if (argc >= 4 && strcmp(argv[2], "--") == 0 && argv[1][0] != '-') {
-        pci_devhdl_t h;
-        int rc;
-        if (load_manifest(argv[1], &m) || qcel_resolve_facts(&m, &f, &h)) return QCEL_LAUNCH_FAILED;
-        if (make_plan(&m, &f, &p)) { pci_device_detach(h); return QCEL_LAUNCH_FAILED; }
-        rc = qcel_launch(&p, &argv[3]);
-        pci_device_detach(h);
-        return rc;
+        if (load_manifest(argv[1], &m) || qcel_resolve_facts(&m, &f) || make_plan(&m, &f, &p)) return QCEL_LAUNCH_FAILED;
+        return qcel_launch(&p, &argv[3]);
     }
 #else
     (void)print_plan;

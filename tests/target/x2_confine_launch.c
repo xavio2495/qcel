@@ -22,6 +22,7 @@
 #include <sys/procmgr.h>
 #include <unistd.h>
 #include <pci/pci.h>
+#include <pci/cap_msi.h>
 #include <pci/pci_ccode.h>
 
 #define EDU_VID 0x1234
@@ -52,58 +53,70 @@ static int mappable(uint64_t pa)
 
 static int probe(void)
 {
-    int id, r;
-    uint64_t bar, irq;
+    pci_err_t e;
+    pci_ba_t ba[6];
+    pci_cap_t cap = NULL;
+    pci_cmd_t cmd;
+    pci_irq_t irq[1];
+    int nba = 6, nirq = 1, idx, id, got;
+    uint64_t bar;
     char d[96];
-    pci_bdf_t ahci = pci_device_find(0, PCI_VID_ANY, PCI_DID_ANY, PCI_CCODE_STORAGE_SATA_AHCI_IF);
-    uint32_t lo;
-    const char *mem = getenv("QCEL_MEM0"), *vec = getenv("QCEL_IRQ0");
+    volatile uint32_t *regs;
+    pci_bdf_t bdf = pci_device_find(0, EDU_VID, EDU_DID, PCI_CCODE_ANY);
+    pci_devhdl_t h;
+    uint64_t ns = 1000000000ull;
 
-    /* A confined driver works from what the launcher exported; libpci data calls are not usable. */
-    check("launcher-exported-facts", mem && vec, mem ? mem : "(missing)");
-    if (!mem || !vec) return 1;
-    bar = strtoull(mem, NULL, 0);
-    irq = strtoull(vec, NULL, 0);
+    /* What a real driver does first: attach, read the BARs, enable MSI, read the vector. */
+    if (bdf == PCI_BDF_NONE) die("edu not found", ENODEV);
+    h = pci_device_attach(bdf, pci_attachFlags_EXCLUSIVE_OWNER, &e);
+    check("attach-own-device", h != NULL, "");
+    if (!h) die("attach", e);
+    check("read-ba", pci_device_read_ba(h, &nba, ba, pci_reqType_e_UNSPECIFIED) == PCI_ERR_OK && nba >= 1, "");
+    bar = ba[0].addr;
+    idx = pci_device_find_capid(bdf, CAPID_MSI);
+    check("find-msi-capability", idx >= 0 && pci_device_read_cap(bdf, &cap, (uint_t)idx) == PCI_ERR_OK, "");
+    if (idx < 0) die("msi capability", EIO);
+    check("enable-msi", cap_msi_set_nirq(h, cap, 1) == PCI_ERR_OK && pci_device_cfg_cap_enable(h, pci_reqType_e_MANDATORY, cap) == PCI_ERR_OK, "");
+    check("bus-master-on", pci_device_read_cmd(bdf, &cmd) == PCI_ERR_OK && pci_device_write_cmd(h, cmd | 0x2 | 0x4 | 0x400, &cmd) == PCI_ERR_OK, "");
+    if (pci_device_read_irq(h, &nirq, irq) != PCI_ERR_OK || nirq < 1) die("read_irq", EIO);
 
     check("own-bar-mappable", mappable(bar), "");
     snprintf(d, sizeof d, "(just past BAR0 %#" PRIx64 ")", (uint64_t)(bar + EDU_BAR_LEN));
     check("past-bar-refused", !mappable((uint64_t)(bar + EDU_BAR_LEN)), d);
     check("iommu-regs-refused", !mappable(VTD_REGS), "");
-    (void)ahci; (void)lo;
+    /* libpci reads another slot's config space through ECAM, which is not granted: that access faults. */
     {
         void *p = mmap(NULL, PAGE, PROT_READ | PROT_WRITE | PROT_NOCACHE, MAP_PHYS | MAP_ANON | MAP_PRIVATE, NOFD, 0);
         check("dma-alloc-still-works", p != MAP_FAILED, p == MAP_FAILED ? strerror(errno) : "");
     }
-    id = InterruptAttachThread((int)irq, _NTO_INTR_FLAGS_TRK_MSK);
-    snprintf(d, sizeof d, "(irq %d)", (int)irq);
+    id = InterruptAttachThread(irq[0], _NTO_INTR_FLAGS_TRK_MSK);
+    snprintf(d, sizeof d, "(irq %d)", irq[0]);
     check("own-irq-attachable", id != -1, d);
     if (id != -1) InterruptDetach(id);
-    id = InterruptAttachThread((int)irq + 1, _NTO_INTR_FLAGS_TRK_MSK);
-    snprintf(d, sizeof d, "(irq %d)", (int)irq + 1);
+    id = InterruptAttachThread(irq[0] + 1, _NTO_INTR_FLAGS_TRK_MSK);
+    snprintf(d, sizeof d, "(irq %d)", irq[0] + 1);
     check("other-irq-refused", id == -1, d);
     if (id != -1) InterruptDetach(id);
-    {
-        /* the interrupt must actually fire: raise one through edu and wait for it */
-        volatile uint32_t *regs = mmap_device_memory(NULL, EDU_BAR_LEN, PROT_READ | PROT_WRITE | PROT_NOCACHE, 0, bar);
-        uint64_t ns = 1000000000ull;
-        int got;
-        id = InterruptAttachThread((int)irq, _NTO_INTR_FLAGS_TRK_MSK);
-        if (regs == MAP_FAILED || id == -1) die("map or attach for delivery check", errno);
-        regs[0x60 / 4] = 1;
-        TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_INTR, NULL, &ns, NULL);
-        got = InterruptWait(0, NULL) != -1;
-        regs[0x64 / 4] = regs[0x24 / 4];
-        InterruptDetach(id);
-        check("msi-delivered-to-confined-driver", got, "");
-    }
-    r = ThreadCtl(_NTO_TCTL_IO, 0);
-    check("io-privilege-refused", r == -1, "");
+
+    /* the vector the launcher saw is the one the driver gets, and an MSI reaches the confined driver */
+    regs = mmap_device_memory(NULL, EDU_BAR_LEN, PROT_READ | PROT_WRITE | PROT_NOCACHE, 0, bar);
+    id = InterruptAttachThread(irq[0], _NTO_INTR_FLAGS_TRK_MSK);
+    if (regs == MAP_FAILED || id == -1) die("map or attach for delivery check", errno);
+    regs[0x60 / 4] = 1;
+    TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_INTR, NULL, &ns, NULL);
+    got = InterruptWait(0, NULL) != -1;
+    regs[0x64 / 4] = regs[0x24 / 4];
+    InterruptDetach(id);
+    check("msi-delivered-to-confined-driver", got, "");
+
+    check("io-privilege-refused", ThreadCtl(_NTO_TCTL_IO, 0) == -1, "");
     check("setuid-refused", setuid(1000) == -1, "");
     check("setgid-refused", setgid(1000) == -1, "");
     (void)procmgr_ability(0, PROCMGR_ADN_ROOT | PROCMGR_AOP_ALLOW | PROCMGR_AID_MEM_PHYS, PROCMGR_AID_EOL);
     check("cannot-widen-mem-phys", !mappable(VTD_REGS), "(IOMMU registers still refused after a self-grant)");
     (void)procmgr_ability(0, PROCMGR_ADN_ROOT | PROCMGR_AOP_ALLOW | PROCMGR_AID_IO, PROCMGR_AID_EOL);
     check("cannot-regain-io", ThreadCtl(_NTO_TCTL_IO, 0) == -1, "");
+    pci_device_detach(h);
     return failures ? 1 : 0;
 }
 

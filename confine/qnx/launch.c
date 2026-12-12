@@ -10,6 +10,9 @@
 #include <unistd.h>
 #include <pci/pci.h>
 #include <pci/cap_msi.h>
+#include <sys/mman.h>
+#include <sys/syspage.h>
+#include "../mcfg.h"
 
 extern char **environ;
 
@@ -52,23 +55,93 @@ static pci_bdf_t find_device(const char *spec)
     return PCI_BDF_NONE;
 }
 
-int qcel_resolve_facts(const qcel_manifest *m, qcel_pci_facts *f, pci_devhdl_t *keep)
+/* Copies len bytes of physical memory at pa into dst (read-only mapping, page-aligned underneath). */
+static int phys_copy(uint64_t pa, void *dst, size_t len)
 {
-    pci_cmd_t cmd;
+    uint64_t page = pa & ~(uint64_t)4095;
+    size_t off = (size_t)(pa - page), maplen = off + len;
+    void *m;
+    if (len == 0 || len > 65536) return EINVAL;
+    m = mmap_device_memory(NULL, maplen, PROT_READ | PROT_NOCACHE, 0, page);
+    if (m == MAP_FAILED) return errno ? errno : EIO;
+    memcpy(dst, (const char *)m + off, len);
+    munmap(m, maplen);
+    return 0;
+}
+
+static int table_at(uint64_t pa, uint8_t **out, size_t *outlen)
+{
+    uint8_t hdr[36], *t;
+    uint32_t len;
+    int rc = phys_copy(pa, hdr, sizeof hdr);
+    if (rc) return rc;
+    len = hdr[4] | (uint32_t)hdr[5] << 8 | (uint32_t)hdr[6] << 16 | (uint32_t)hdr[7] << 24;
+    if (len < sizeof hdr || len > 65536) return EBADMSG;
+    if (!(t = malloc(len))) return ENOMEM;
+    if ((rc = phys_copy(pa, t, len)) != 0) { free(t); return rc; }
+    *out = t;
+    *outlen = len;
+    return 0;
+}
+
+/* The PCI server does not export its ECAM base, so read it where the server does: the ACPI MCFG
+   table, reached through the syspage's "acpi_rsdp" address range. Returns 0 or an errno value. */
+static int ecam_for_bus(uint8_t bus, uint64_t *base)
+{
+    const struct asinfo_entry *as = SYSPAGE_ENTRY(asinfo);
+    const char *strings = SYSPAGE_ENTRY(strings)->data;
+    unsigned n = SYSPAGE_ENTRY_SIZE(asinfo) / SYSPAGE_ELEMENT_SIZE(asinfo), i;
+    uint64_t rsdp_pa = 0;
+    uint8_t rsdp[36], *root = NULL, *mcfg = NULL;
+    size_t rootlen = 0, mlen = 0, esz, k;
+    int rc;
+
+    for (i = 0; i < n; i++)
+        if (strcmp(strings + as[i].name, "acpi_rsdp") == 0) { rsdp_pa = as[i].start; break; }
+    if (!rsdp_pa) return ENOENT;
+    if ((rc = phys_copy(rsdp_pa, rsdp, sizeof rsdp)) != 0) return rc;
+    if (memcmp(rsdp, "RSD PTR ", 8) != 0) return EBADMSG;
+    {
+        uint64_t x = 0;
+        uint32_t r = rsdp[16] | (uint32_t)rsdp[17] << 8 | (uint32_t)rsdp[18] << 16 | (uint32_t)rsdp[19] << 24;
+        for (k = 0; k < 8; k++) x |= (uint64_t)rsdp[24 + k] << (8 * k);
+        esz = rsdp[15] >= 2 && x ? 8 : 4;
+        if ((rc = table_at(esz == 8 ? x : r, &root, &rootlen)) != 0) return rc;
+    }
+    if (memcmp(root, esz == 8 ? "XSDT" : "RSDT", 4) != 0) { free(root); return EBADMSG; }
+    for (k = 36; k + esz <= rootlen && !mcfg; k += esz) {
+        uint64_t pa = 0;
+        uint8_t sig[4];
+        size_t b;
+        for (b = 0; b < esz; b++) pa |= (uint64_t)root[k + b] << (8 * b);
+        if (phys_copy(pa, sig, 4) == 0 && memcmp(sig, "MCFG", 4) == 0 && table_at(pa, &mcfg, &mlen) != 0) mcfg = NULL;
+    }
+    free(root);
+    if (!mcfg) return ENOENT;
+    rc = qcel_mcfg_ecam(mcfg, mlen, bus, base);
+    free(mcfg);
+    return rc == QCEL_MCFG_OK ? 0 : (rc == QCEL_MCFG_E_NONE ? ENOENT : EBADMSG);
+}
+
+int qcel_resolve_facts(const qcel_manifest *m, qcel_pci_facts *f)
+{
     pci_bdf_t bdf = find_device(m->pci);
     pci_devhdl_t h;
     pci_err_t e;
     pci_ba_t ba[6];
     pci_irq_t irq[QCEL_PLAN_MAX_IRQ];
-    int nba = 6, nirq, need, i;
+    int nba = 6, nirq, need, i, rc;
 
     memset(f, 0, sizeof *f);
-    *keep = NULL;
     for (i = 0; i < QCEL_PLAN_MAX_IRQ; i++) f->irq[i] = -1;
     if (bdf == PCI_BDF_NONE) { say("device not found", ENODEV); return ENODEV; }
-    h = pci_device_attach(bdf, pci_attachFlags_MULTI_OWNER, &e);
-    if (!h) { say("pci_device_attach", (int)e); return e ? (int)e : EIO; }
+    f->bus = (uint8_t)PCI_BUS(bdf);
+    f->dev = (uint8_t)PCI_DEV(bdf);
+    f->func = (uint8_t)PCI_FUNC(bdf);
+    if ((rc = ecam_for_bus(f->bus, &f->ecam_base)) != 0) { say("ECAM base from ACPI MCFG", rc); return rc; }
 
+    h = pci_device_attach(bdf, pci_attachFlags_EXCLUSIVE_OWNER, &e);
+    if (!h) { say("pci_device_attach", (int)e); return e ? (int)e : EIO; }
     if (pci_device_read_ba(h, &nba, ba, pci_reqType_e_UNSPECIFIED) != PCI_ERR_OK) {
         say("pci_device_read_ba", EIO);
         pci_device_detach(h);
@@ -80,7 +153,10 @@ int qcel_resolve_facts(const qcel_manifest *m, qcel_pci_facts *f, pci_devhdl_t *
             f->bar[ba[i].bar_num].size = ba[i].size;
         }
 
+    /* The vectors the driver will get when it enables the same number of MSIs after this detach. */
     need = m->irq_count ? (int)m->irq_first + m->irq_count : 0;
+    /* MSI counts are powers of two; the driver must ask for the same count to get the same vectors. */
+    while (need & (need - 1)) need += need & -need;
     if (need) {
         pci_cap_t cap = NULL;
         int idx = pci_device_find_capid(bdf, CAPID_MSI);
@@ -100,13 +176,7 @@ int qcel_resolve_facts(const qcel_manifest *m, qcel_pci_facts *f, pci_devhdl_t *
         for (i = 0; i < nirq && i < QCEL_PLAN_MAX_IRQ; i++) f->irq[i] = (int32_t)irq[i];
         f->n_irq = (uint8_t)(nirq < QCEL_PLAN_MAX_IRQ ? nirq : QCEL_PLAN_MAX_IRQ);
     }
-    if (pci_device_read_cmd(bdf, &cmd) != PCI_ERR_OK ||
-        pci_device_write_cmd(h, cmd | 0x2 | 0x4 | (need ? 0x400 : 0), &cmd) != PCI_ERR_OK) {
-        say("enabling memory space and bus mastering", EIO);
-        pci_device_detach(h);
-        return EIO;
-    }
-    *keep = h;
+    pci_device_detach(h);
     return 0;
 }
 
@@ -135,16 +205,17 @@ static const unsigned denied[] = {
 static int named_id(const char *n)
 {
     if (!strcmp(n, "pathspace")) return PROCMGR_AID_PATHSPACE;
-    if (!strcmp(n, "priority")) return PROCMGR_AID_PRIORITY;
     if (!strcmp(n, "rsrcdbmgr")) return PROCMGR_AID_RSRCDBMGR;
     if (!strcmp(n, "map_fixed")) return PROCMGR_AID_MAP_FIXED;
+    if (!strcmp(n, "prot_exec")) return PROCMGR_AID_PROT_EXEC;
+    if (!strcmp(n, "public_channel")) return PROCMGR_AID_PUBLIC_CHANNEL;
     return -1;
 }
 
 static int apply(pid_t pid, const qcel_plan *p)
 {
-    uint64_t mem[MAX_RANGES][2], irq[MAX_RANGES][2];
-    unsigned nmem = 0, nirq = 0, i, k;
+    uint64_t mem[MAX_RANGES][2], irq[MAX_RANGES][2], prio[MAX_RANGES][2];
+    unsigned nmem = 0, nirq = 0, nprio = 0, i, k;
     unsigned granted[QCEL_PLAN_MAX_OPS], ng = 0;
     int rc;
 
@@ -156,6 +227,9 @@ static int apply(pid_t pid, const qcel_plan *p)
         } else if (o->kind == QCEL_AB_INTERRUPT) {
             if (nirq == MAX_RANGES) return E2BIG;
             irq[nirq][0] = o->start; irq[nirq++][1] = o->end;
+        } else if (o->kind == QCEL_AB_PRIORITY) {
+            if (nprio == MAX_RANGES) return E2BIG;
+            prio[nprio][0] = o->start; prio[nprio++][1] = o->end;
         } else {
             int id = named_id(o->name);
             if (id < 0) return EINVAL;
@@ -172,37 +246,17 @@ static int apply(pid_t pid, const qcel_plan *p)
     else rc = procmgr_ability(pid, PROCMGR_ADN_ROOT | PROCMGR_AOP_DENY | PROCMGR_AOP_LOCK | PROCMGR_AID_INTERRUPT, PROCMGR_AID_EOL);
     if (rc != EOK) { say("interrupt", rc); return rc; }
 
+    /* Without a priority grant the inherited one stays: a driver always needs to place its threads. */
+    if (nprio) {
+        rc = grant_ranges(pid, PROCMGR_AID_PRIORITY, prio, nprio);
+        if (rc != EOK) { say("priority", rc); return rc; }
+    }
+
     for (i = 0; i < sizeof denied / sizeof denied[0]; i++) {
         for (k = 0; k < ng && granted[k] != denied[i]; k++) { }
         if (k < ng) continue;
         rc = procmgr_ability(pid, PROCMGR_ADN_ROOT | PROCMGR_AOP_DENY | PROCMGR_AOP_LOCK | denied[i], PROCMGR_AID_EOL);
         if (rc != EOK) { say("deny", rc); return rc; }
-    }
-    return 0;
-}
-
-/* A confined driver cannot call pci_device_read_ba (it crashes once mem_phys is limited to the BARs),
-   so the launcher hands it what it resolved: QCEL_MEM<k>="<base> <size>" for the k-th granted memory
-   range and QCEL_IRQ<j>="<n>" for the j-th granted interrupt, in manifest order. */
-static int export_facts(const qcel_plan *p)
-{
-    unsigned i, nmem = 0, nirq = 0;
-    char name[24], val[48];
-
-    for (i = 0; i < p->n; i++) {
-        const qcel_ability_op *o = &p->op[i];
-        if (o->kind == QCEL_AB_MEM_PHYS) {
-            snprintf(name, sizeof name, "QCEL_MEM%u", nmem++);
-            snprintf(val, sizeof val, "%#" PRIx64 " %#" PRIx64, o->start, o->end - o->start + 1);
-            if (setenv(name, val, 1)) return errno;
-        } else if (o->kind == QCEL_AB_INTERRUPT) {
-            uint64_t v;
-            for (v = o->start; v <= o->end; v++) {
-                snprintf(name, sizeof name, "QCEL_IRQ%u", nirq++);
-                snprintf(val, sizeof val, "%" PRIu64, v);
-                if (setenv(name, val, 1)) return errno;
-            }
-        }
     }
     return 0;
 }
@@ -239,10 +293,6 @@ int qcel_launch(const qcel_plan *p, char *const argv[])
 
     if (posix_spawnattr_init(&at) || (rc = posix_spawnattr_setxflags(&at, POSIX_SPAWN_HOLD)) != 0) {
         say("spawn attributes", errno);
-        return QCEL_LAUNCH_FAILED;
-    }
-    if ((rc = export_facts(p)) != 0) {
-        say("exporting facts", rc);
         return QCEL_LAUNCH_FAILED;
     }
     if ((rc = posix_spawn(&pid, argv[0], NULL, &at, argv, environ)) != 0) {

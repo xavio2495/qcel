@@ -7,7 +7,11 @@
 /* A facts file describes one PCI function for the host-side secpol generator. Lines:
      bar <index> <base> <size>     memory BAR, numbers decimal or 0x hex
      irq <index> <number>          system interrupt of MSI vector <index>
-   Blank lines and '#' comments are allowed; anything else is an error. Indexes may not repeat. */
+     ecam <base>                   PCIe ECAM base of the segment (from ACPI MCFG)
+     function <bus> <dev> <func>   the function's address
+   Blank lines and '#' comments are allowed; anything else is an error. Indexes and the single-use
+   directives (ecam, function) may not repeat. A file without ecam leaves the base 0, which the planner
+   refuses. */
 #define QCEL_FACTS_MAX_FILE 4096u
 #define QCEL_FACTS_MAX_LINE 128u
 

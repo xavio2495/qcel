@@ -8,7 +8,7 @@
 static const char *edu_manifest =
     "[device]\npci = \"0000:00:03.0\"\nbars = [0]\nirq = \"msi:0-2\"\npath = \"/dev/qcel/0\"\n"
     "[dma]\npool = \"/memory/below4G\"\nwindow = \"64M\"\nconfine = \"open-contexts\"\n"
-    "[security]\nsecpol_type = \"qcel_drv_t\"\nabilities = [\"priority\"]\n";
+    "[security]\nsecpol_type = \"qcel_drv_t\"\nabilities = [\"rsrcdbmgr\"]\n";
 
 static char *slurp(const char *path, size_t *len)
 {
@@ -70,6 +70,15 @@ static void table(void)
         { "irq 0 5 # note\nirq\n", QCEL_FACTS_E_KEY, 2 },
         { "irq 0\x01 5\n", QCEL_FACTS_E_CHAR, 1 },
         { "irq 0 \xc3\xa9\n", QCEL_FACTS_E_CHAR, 1 },
+        { "ecam 0xb0000000\necam 0xb0000000\n", QCEL_FACTS_E_DUP, 2 },
+        { "ecam 0\n", QCEL_FACTS_E_VALUE, 1 },
+        { "ecam\n", QCEL_FACTS_E_KEY, 1 },
+        { "ecam 0xb0000000 1\n", QCEL_FACTS_E_SYNTAX, 1 },
+        { "function 0 3 0\nfunction 0 3 0\n", QCEL_FACTS_E_DUP, 2 },
+        { "function 0 32 0\n", QCEL_FACTS_E_VALUE, 1 },
+        { "function 0 3 8\n", QCEL_FACTS_E_VALUE, 1 },
+        { "function 256 3 0\n", QCEL_FACTS_E_VALUE, 1 },
+        { "function 0 3\n", QCEL_FACTS_E_SYNTAX, 1 },
     };
     unsigned i;
 
@@ -81,15 +90,17 @@ static void table(void)
     }
     CHECK(parse("# only a comment\n\n   \t\n", &f, &line) == QCEL_FACTS_OK && f.n_irq == 0 && f.irq[0] == -1);
     CHECK(parse("irq 3 77\nbar 5 0x2000 0x2000", &f, &line) == QCEL_FACTS_OK);   /* no trailing newline */
+    CHECK(f.ecam_base == 0 && f.dev == 0);   /* absent means unknown, never guessed */
+    CHECK(parse("ecam 0xb0000000\nfunction 5 31 7\n", &f, &line) == QCEL_FACTS_OK && f.ecam_base == 0xb0000000ull && f.bus == 5 && f.dev == 31 && f.func == 7);
+    CHECK(parse("irq 3 77\nbar 5 0x2000 0x2000", &f, &line) == QCEL_FACTS_OK);
     CHECK(f.n_irq == 4 && f.irq[3] == 77 && f.irq[0] == -1 && f.bar[5].base == 0x2000 && f.bar[5].size == 0x2000);
     CHECK(qcel_facts_parse("a\0b", 3, &f, &line) == QCEL_FACTS_E_CHAR);
     {
-        char *big = malloc(QCEL_FACTS_MAX_FILE + 1), *longl = malloc(QCEL_FACTS_MAX_LINE + 2);
-        memset(big, '#', QCEL_FACTS_MAX_FILE + 1);
+        static char big[QCEL_FACTS_MAX_FILE + 1], longl[QCEL_FACTS_MAX_LINE + 2];
+        memset(big, '#', sizeof big);
         CHECK(qcel_facts_parse(big, QCEL_FACTS_MAX_FILE + 1, &f, &line) == QCEL_FACTS_E_TOOBIG);
-        memset(longl, '#', QCEL_FACTS_MAX_LINE + 1); longl[QCEL_FACTS_MAX_LINE + 1] = 0;
+        memset(longl, '#', QCEL_FACTS_MAX_LINE + 1);
         CHECK(qcel_facts_parse(longl, QCEL_FACTS_MAX_LINE + 1, &f, &line) == QCEL_FACTS_E_LINE);
-        free(big); free(longl);
     }
     CHECK(qcel_facts_parse(NULL, 0, NULL, NULL) == QCEL_FACTS_E_ARG);
     CHECK(qcel_facts_parse(NULL, 4, &f, NULL) == QCEL_FACTS_E_ARG);
@@ -101,11 +112,11 @@ static uint64_t rnd(void) { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; retur
 /* Random edits of a valid file: never crash, and an accepted result stays inside the declared limits. */
 static void mutate(void)
 {
-    static const char seed[] = "bar 0 0xfea00000 0x100000\nirq 0 258\nirq 1 259\n";
+    static const char seed[] = "bar 0 0xfea00000 0x100000\nirq 0 258\nirq 1 259\necam 0xb0000000\nfunction 0 3 0\n";
     unsigned i, ok = 0;
 
     for (i = 0; i < 50000; i++) {
-        char b[96];
+        char b[128];
         qcel_pci_facts f;
         size_t n = sizeof seed - 1;
         unsigned k;
@@ -127,6 +138,6 @@ int main(void)
     golden_from_facts();
     table();
     mutate();
-    printf("facts: ok (golden secpol from a facts file, %zu error cases, random edits)\n", (size_t)17);
+    printf("facts: ok (golden secpol from a facts file, %zu error cases, random edits)\n", (size_t)26);
     return 0;
 }

@@ -43,7 +43,7 @@ done
 repo="$here/../.."
 qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 \
     -o "$vm/bin/qcel-confine" "$repo/confine/qnx/main.c" "$repo/confine/qnx/launch.c" \
-    "$repo/confine/manifest.c" "$repo/confine/plan.c" "$repo/confine/facts.c" -lpci
+    "$repo/confine/manifest.c" "$repo/confine/plan.c" "$repo/confine/facts.c" "$repo/confine/mcfg.c" -lpci
 echo "[perms=0755] qcel-confine=$vm/bin/qcel-confine" >> "$vm/local/snippets/ifs_files.custom.tests"
 for mf in "$repo"/tests/target/*.manifest; do
   [ -e "$mf" ] && echo "[perms=0644] $(basename "$mf")=$mf" >> "$vm/local/snippets/ifs_files.custom.tests"

@@ -52,6 +52,7 @@ int qcel_facts_parse(const char *buf, size_t len, qcel_pci_facts *out, unsigned 
     qcel_pci_facts f;
     uint8_t bar_seen = 0;
     uint32_t irq_seen = 0;
+    int ecam_seen = 0, func_seen = 0;
     unsigned line = 0, i;
     size_t pos = 0;
     int rc = QCEL_FACTS_OK;
@@ -100,6 +101,20 @@ int qcel_facts_parse(const char *buf, size_t len, qcel_pci_facts *out, unsigned 
             irq_seen |= 1u << a;
             f.irq[a] = (int32_t)b;
             if (a >= f.n_irq) f.n_irq = (uint8_t)(a + 1);
+        } else if (strncmp(p, "ecam", 4) == 0 && is_ws(p[4])) {
+            p += 4;
+            if (sep(&p) || num(&p, &a) || !line_ok(p)) { rc = QCEL_FACTS_E_SYNTAX; break; }
+            if (a == 0) { rc = QCEL_FACTS_E_VALUE; break; }
+            if (ecam_seen) { rc = QCEL_FACTS_E_DUP; break; }
+            ecam_seen = 1;
+            f.ecam_base = a;
+        } else if (strncmp(p, "function", 8) == 0 && is_ws(p[8])) {
+            p += 8;
+            if (sep(&p) || num(&p, &a) || sep(&p) || num(&p, &b) || sep(&p) || num(&p, &c) || !line_ok(p)) { rc = QCEL_FACTS_E_SYNTAX; break; }
+            if (a > 255 || b > 31 || c > 7) { rc = QCEL_FACTS_E_VALUE; break; }
+            if (func_seen) { rc = QCEL_FACTS_E_DUP; break; }
+            func_seen = 1;
+            f.bus = (uint8_t)a; f.dev = (uint8_t)b; f.func = (uint8_t)c;
         } else {
             rc = QCEL_FACTS_E_KEY;
         }
