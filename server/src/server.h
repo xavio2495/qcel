@@ -89,7 +89,6 @@ struct qcel_server {
     uint64_t test_fault_arg;
     pthread_cond_t kick;      /* queue or capacity changed */
     struct qcel_smmu *smmu;   /* NULL when confine = none */
-    uint64_t last_dma_ctx_id; /* context of the latest job that completed with a DMA error; 0 once used */
 };
 
 #define QCEL_SG_SLOT_BYTES (3u * QCEL_SG_ENTRIES * 16u)
@@ -132,6 +131,12 @@ int qcel_smmu_selftest(struct qcel_server *s);     /* proves confinement before 
 int qcel_smmu_map(struct qcel_server *s, uint64_t bus, uint64_t len, unsigned dir);
 int qcel_smmu_unmap(struct qcel_server *s, uint64_t bus, uint64_t len);
 void qcel_smmu_counts(struct qcel_server *s, uint64_t *maps, uint64_t *unmaps, uint64_t *faults);
+/* A job completed (lock held). dma_error: the device reported a DMA error for a job that really ran. Completions and
+   IOMMU faults are paired (core/pairing.h): a context dies only when one of each match. ctx_id 0 is the server's probe. */
+void qcel_smmu_completion(struct qcel_server *s, uint64_t ctx_id, uint64_t job_id, int dma_error);
+#ifdef QCEL_TEST_HOOKS
+void qcel_smmu_fake_fault(struct qcel_server *s, uint64_t addr);   /* lock held */
+#endif
 
 /* jobs.c helpers for smmu.c */
 int qcel_ctx_kill_locked(struct qcel_server *s, int slot);
