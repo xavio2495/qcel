@@ -1,4 +1,4 @@
-#include "../../core/devctl.h"
+#include "../../core/qcel_devctl.h"
 #include <stdlib.h>
 #include <string.h>
 

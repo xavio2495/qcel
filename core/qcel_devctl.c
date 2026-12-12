@@ -1,4 +1,4 @@
-#include "devctl.h"
+#include "qcel_devctl.h"
 #include "validator.h"
 #include "../lib/include/qcel/qcel.h"
 #include <string.h>

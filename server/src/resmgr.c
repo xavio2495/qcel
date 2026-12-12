@@ -1,5 +1,5 @@
 #include "server.h"
-#include "../../core/devctl.h"
+#include "../../core/qcel_devctl.h"
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
