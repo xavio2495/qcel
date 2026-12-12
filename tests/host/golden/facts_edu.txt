@@ -1,0 +1,5 @@
+# edu as the M0 guest reports it
+bar 0 0xfea00000 0x100000
+irq 0 258
+irq 1 259
+irq 2 260
