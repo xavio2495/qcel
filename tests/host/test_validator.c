@@ -1,0 +1,101 @@
+#include "../../core/validator.h"
+#include <stdio.h>
+#include <stdlib.h>
+
+#define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
+#define CAP 1000000u
+
+static uint64_t rs = 0x9E3779B97F4A7C15ULL;
+static uint64_t rnd(void) { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; return rs; }
+/* mix of small values and edge values */
+static uint32_t pick(void)
+{
+    static const uint32_t e[] = { 0, 1, 2, 3, 0x7fffffffu, 0x80000000u, 0xffffffffu };
+    uint64_t r = rnd();
+    return (r & 1) ? e[(r >> 1) % 7] : (uint32_t)((r >> 8) % 40);
+}
+
+static int owned_and_inside(const qcel_bufs *t, uint32_t ctx, const qcel_ref *r)
+{
+    unsigned i;
+    for (i = 0; i < QCEL_MAX_BUFS; i++)
+        if (t->bufs[i].used && t->bufs[i].id == r->buf_id)
+            return t->bufs[i].ctx == ctx && r->off <= t->bufs[i].size &&
+                   r->len <= t->bufs[i].size - r->off;
+    return 0;
+}
+
+int main(void)
+{
+    qcel_bufs t;
+    qcel_cost_params p = { 4, 8, 100, 1000, 2 };
+    qcel_submit s = { QCEL_OP_GEMM, { 1, 0, 24 }, { 2, 0, 30 }, { 3, 0, 20 }, { 4, 5, 6, 0, 0, 0 } };
+    uint64_t est = 7;
+    unsigned n, ok = 0, bad = 0;
+
+    qcel_bufs_init(&t);
+    CHECK(qcel_bufs_add(&t, 1, 10, 100) == 0);
+    CHECK(qcel_bufs_add(&t, 2, 10, 100) == 0);
+    CHECK(qcel_bufs_add(&t, 3, 10, 100) == 0);
+    CHECK(qcel_bufs_add(&t, 4, 11, 100) == 0);
+    CHECK(qcel_bufs_add(&t, 3, 10, 100) == QCEL_E_EXIST);
+    CHECK(qcel_bufs_add(&t, 9, 10, 0) == QCEL_E_INVAL);
+
+    CHECK(qcel_validate_submit(&t, 10, &s, &p, CAP, &est) == QCEL_OK && est == 130);
+    CHECK(qcel_validate_submit(&t, 10, &s, &p, 129, &est) == QCEL_E_2BIG);
+    CHECK(qcel_validate_submit(&t, 11, &s, &p, CAP, &est) == QCEL_E_PERM); /* foreign */
+    s.in.buf_id = 99; CHECK(qcel_validate_submit(&t, 10, &s, &p, CAP, &est) == QCEL_E_PERM);
+    s.in.buf_id = 1; s.in.off = 80; CHECK(qcel_validate_submit(&t, 10, &s, &p, CAP, &est) == QCEL_E_RANGE);
+    s.in.off = UINT64_MAX; CHECK(qcel_validate_submit(&t, 10, &s, &p, CAP, &est) == QCEL_E_RANGE);
+    s.in.off = 0; s.in.len = 25; CHECK(qcel_validate_submit(&t, 10, &s, &p, CAP, &est) == QCEL_E_DIMS);
+    s.in.len = 24; s.d[0] = 0; CHECK(qcel_validate_submit(&t, 10, &s, &p, CAP, &est) == QCEL_E_DIMS);
+    s.d[0] = 4; s.op = 77; CHECK(qcel_validate_submit(&t, 10, &s, &p, CAP, &est) == QCEL_E_INVAL);
+    CHECK(qcel_validate_submit(NULL, 10, &s, &p, 1, &est) == QCEL_E_INVAL);
+    CHECK(qcel_validate_submit(&t, 10, NULL, &p, 1, &est) == QCEL_E_INVAL);
+    CHECK(qcel_validate_submit(&t, 10, &s, NULL, 1, &est) == QCEL_E_INVAL);
+    CHECK(qcel_validate_submit(&t, 10, &s, &p, 1, NULL) == QCEL_E_INVAL);
+    /* a released buffer is gone; only the owner can release it */
+    CHECK(qcel_bufs_remove(&t, 1, 11) == QCEL_E_PERM);
+    CHECK(qcel_bufs_remove(&t, 1, 10) == 0);
+    s.op = QCEL_OP_GEMM; CHECK(qcel_validate_submit(&t, 10, &s, &p, CAP, &est) == QCEL_E_PERM);
+    /* RELU */
+    s.op = QCEL_OP_RELU; s.in.buf_id = 2; s.in.len = 10; s.out.len = 10; s.wt.len = 0;
+    CHECK(qcel_validate_submit(&t, 10, &s, &p, CAP, &est) == QCEL_OK);
+    s.out.len = 11; CHECK(qcel_validate_submit(&t, 10, &s, &p, CAP, &est) == QCEL_E_DIMS);
+
+    /* random submits: whatever is accepted must be owned and inside */
+    for (n = 0; n < 200000; n++) {
+        uint32_t ctx = 10 + (uint32_t)(rnd() & 1);
+        qcel_submit r;
+        int rc;
+        uint32_t i;
+        r.op = (uint16_t)(rnd() % 5);
+        r.in.buf_id = 1 + (uint32_t)(rnd() % 5); r.wt.buf_id = 1 + (uint32_t)(rnd() % 5); r.out.buf_id = 1 + (uint32_t)(rnd() % 5);
+        r.in.off = pick() % 120; r.wt.off = pick() % 120; r.out.off = pick() % 120;
+        if (rnd() % 50 == 0) r.in.off = UINT64_MAX - pick();
+        r.in.len = pick(); r.wt.len = pick(); r.out.len = pick();
+        for (i = 0; i < 6; i++) r.d[i] = pick();
+        if (rnd() & 1) { /* consistent GEMM, then sometimes one field is perturbed */
+            uint32_t m = 1 + (uint32_t)(rnd() % 4), nn = 1 + (uint32_t)(rnd() % 4), k = 1 + (uint32_t)(rnd() % 4);
+            r.op = QCEL_OP_GEMM; r.d[0] = m; r.d[1] = nn; r.d[2] = k;
+            r.in.len = m * k; r.wt.len = k * nn; r.out.len = m * nn;
+            r.in.off = rnd() % 90; r.wt.off = rnd() % 90; r.out.off = rnd() % 90;
+            if (rnd() % 4 == 0) r.in.len += (uint32_t)(rnd() % 3);
+            if (rnd() % 8 == 0) r.in.off = 95 + rnd() % 10;
+        }
+        est = 0;
+        rc = qcel_validate_submit(&t, ctx, &r, &p, CAP, &est);
+        if (rc == QCEL_OK) {
+            ok++;
+            CHECK(est <= CAP);
+            CHECK(owned_and_inside(&t, ctx, &r.in) && owned_and_inside(&t, ctx, &r.out));
+            if (r.op != QCEL_OP_RELU) CHECK(owned_and_inside(&t, ctx, &r.wt));
+        } else {
+            bad++;
+            CHECK(rc < 0 && est == 0);
+        }
+    }
+    CHECK(ok > 0 && bad > 0);
+    printf("validator: ok (%u accepted, %u refused of 200000 random submits)\n", ok, bad);
+    return 0;
+}
