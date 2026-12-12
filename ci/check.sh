@@ -40,7 +40,9 @@ fi
 # T4: tests assert orderings, counts and refusals, never wall-clock thresholds.
 step "T4 no timing assertions"
 if grep -rnE '(CHECK|assert|EXPECT|ASSERT)[A-Z_]*\(.*(clock_gettime|gettimeofday|\btime\(|elapsed|_(ns|us|ms)\b|(usec|msec|nsec)s?\b)' \
-     tests 2>/dev/null; then bad "a test asserts on time"; fi
+     tests 2>/dev/null | grep -v 'T4-ok:'; then bad "a test asserts on time"; fi
+# A line may carry "T4-ok: <reason>" when it is pure model arithmetic (e.g. cycles to model nanoseconds),
+# never a measured duration; every such exemption stays visible in review.
 
 # T5: nothing from the QNX SDP, and no built artefacts, may be committed.
 step "T5 no SDP material or binaries"
