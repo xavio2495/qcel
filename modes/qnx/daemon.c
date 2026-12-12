@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
@@ -57,7 +58,11 @@ static struct {
     char server[64];            /* the real server's device node; empty: use the built-in stand-in or nothing */
 } cfg = { 0, 100, 0, "", "", "" };
 
-/* ---- the server seam: a stand-in until the server's knob interface is wired in ---- */
+/* ---- the server seam ----
+   With --server the ops talk to the real server (server_if.c). The built-in stand-in below, which also lets a test
+   feed the daemon made-up contracts, exists only in test builds: a production daemon has no way to be fed fabricated
+   readings, not even by root. */
+#ifdef QCEL_TEST_HOOKS
 static struct {
     uint64_t limit;             /* admit refuses a job limit above this, 0 = no contract */
     int shed_fixes;
@@ -101,6 +106,7 @@ static void op_risk(void *ctx, const char *why)
     fk.risks++;
     qcel_log(SLOG2_ERROR, "DEADLINE_AT_RISK: %s", why);
 }
+#endif
 
 static void op_log(void *ctx, int level, const char *msg)
 {
@@ -168,12 +174,15 @@ static int render_status(char *buf, size_t cap)
     if (cfg.server[0]) {
         if (srv_config_line(acc, sizeof acc - 2) != 0) snprintf(acc, sizeof acc, "accel: not applied (the server did not answer)");
         strcat(acc, "\n");
-    } else if (cfg.fake)
+    }
+#ifdef QCEL_TEST_HOOKS
+    else if (cfg.fake)
         snprintf(acc, sizeof acc, "accel: applied (clk_div=%u queue_depth=%u max_job_cycles=%llu batch_window=%llu) steps=%u\n",
                  fk.last.clk_div, fk.last.queue_depth, (unsigned long long)fk.last.max_job_cycles,
                  (unsigned long long)fk.last.batch_window, fk.steps);
+#endif
     else
-        snprintf(acc, sizeof acc, "accel: not applied (server knob interface not available)\n");
+        snprintf(acc, sizeof acc, "accel: not applied (no server connection: start with --server)\n");
     if ((size_t)n + strlen(acc) + 1 > cap) return -1;
     memcpy(buf + n, acc, strlen(acc) + 1);
     n += (int)strlen(acc);
@@ -187,6 +196,7 @@ static int render_status(char *buf, size_t cap)
         memcpy(buf + n, f, strlen(f) + 1);
         n += (int)strlen(f);
     }
+#ifdef QCEL_TEST_HOOKS
     if (cfg.fake) {
         char f[120];
         snprintf(f, sizeof f, "fake-server: shed=%u at_risk=%u\n", fk.shed_total, fk.risks);
@@ -194,6 +204,7 @@ static int render_status(char *buf, size_t cap)
         memcpy(buf + n, f, strlen(f) + 1);
         n += (int)strlen(f);
     }
+#endif
     return n;
 }
 
@@ -305,12 +316,14 @@ static int input_line(char *l)
         }
     }
     if (nt == 0) return EINVAL;
-    if (nt == 1 && !strcmp(tok[0], "tick")) { do_tick(1); return 0; }
-    if (nt == 2 && !strcmp(tok[0], "tick")) {
+#ifdef QCEL_TEST_HOOKS
+    if (cfg.manual && nt == 1 && !strcmp(tok[0], "tick")) { do_tick(1); return 0; }
+    if (cfg.manual && nt == 2 && !strcmp(tok[0], "tick")) {
         if (!to_uint(tok[1], &v) || v < 1 || v > 1000) return EINVAL;
         do_tick((unsigned)v);
         return 0;
     }
+#endif
     if (nt == 2 && !strcmp(tok[0], "thermal")) {
         if (!to_uint(tok[1], &v) || v > 0xffffffffull) return EINVAL;
         qcel_ctl_thermal(&ctl, (uint32_t)v, tick);
@@ -322,6 +335,7 @@ static int input_line(char *l)
         qcel_ctl_power(&ctl, !strcmp(tok[1], "battery"), tick);
     } else if (nt == 2 && !strcmp(tok[0], "machine")) {
         if (qcel_ctl_machine(&ctl, tok[1], tick) == -EINVAL) return EINVAL;
+#ifdef QCEL_TEST_HOOKS
     } else if (nt == 3 && !strcmp(tok[0], "fake") && cfg.fake) {
         if (!to_uint(tok[2], &v)) return EINVAL;
         if (!strcmp(tok[1], "limit")) fk.limit = v;
@@ -329,6 +343,7 @@ static int input_line(char *l)
         else if (!strcmp(tok[1], "fail-apply")) fk.fail_at = fk.calls + (unsigned)v;   /* the Nth apply from now fails */
         else return EINVAL;
         return 0;
+#endif
     } else {
         return EINVAL;
     }
@@ -438,6 +453,16 @@ static void *serial_thread(void *arg)
         t.c_cc[VTIME] = 0;
         (void)tcsetattr(fd, TCSANOW, &t);
     }
+    {   /* anyone who can write this device can fake a button press: say so loudly if that is possible */
+        struct stat st;
+        if (fstat(fd, &st) == 0) {
+            if (st.st_mode & (S_IWGRP | S_IWOTH))
+                qcel_log(SLOG2_WARNING, "serial %s is writable by others (mode %04o): any local process could fake a machine state; "
+                         "make it owner-only", cfg.serial, (unsigned)(st.st_mode & 07777));
+            if (st.st_uid != geteuid())
+                qcel_log(SLOG2_WARNING, "serial %s belongs to uid %u, not to this daemon (uid %u)", cfg.serial, (unsigned)st.st_uid, (unsigned)geteuid());
+        }
+    }
     qcel_log(SLOG2_INFO, "serial %s: listening for machine-state lines", cfg.serial);
     while ((n = read(fd, b, sizeof b)) > 0) {
         qcel_ser_event ev[QCEL_SER_BURST];
@@ -493,7 +518,11 @@ int main(int argc, char **argv)
     size_t len = 0;
     unsigned line = 0, i;
     int rc;
+#ifdef QCEL_TEST_HOOKS
     qcel_ctl_ops ops = { NULL, op_admit, op_apply, op_shed, op_risk, op_log };
+#else
+    qcel_ctl_ops ops = { NULL, NULL, NULL, NULL, NULL, op_log };
+#endif
     static resmgr_connect_funcs_t cf;
     static resmgr_io_funcs_t io;
     resmgr_attr_t ra = { 0 };
@@ -503,14 +532,16 @@ int main(int argc, char **argv)
 
     for (i = 1; i < (unsigned)argc; i++) {
         if (!strcmp(argv[i], "--modes") && i + 1 < (unsigned)argc) file = argv[++i];
+#ifdef QCEL_TEST_HOOKS
         else if (!strcmp(argv[i], "--manual-ticks")) cfg.manual = 1;
         else if (!strcmp(argv[i], "--fake-server")) cfg.fake = 1;
+#endif
         else if (!strcmp(argv[i], "--server") && i + 1 < (unsigned)argc) snprintf(cfg.server, sizeof cfg.server, "%s", argv[++i]);
         else if (!strcmp(argv[i], "--tick-ms") && i + 1 < (unsigned)argc) cfg.tick_ms = (unsigned)strtoul(argv[++i], NULL, 10);
         else if (!strcmp(argv[i], "--serial") && i + 1 < (unsigned)argc) snprintf(cfg.serial, sizeof cfg.serial, "%s", argv[++i]);
         else if (!strcmp(argv[i], "--operator-type") && i + 1 < (unsigned)argc) snprintf(cfg.operator_type, sizeof cfg.operator_type, "%s", argv[++i]);
         else {
-            fprintf(stderr, "usage: qcel-modes [--modes file] [--server /dev/qcel/0 | --fake-server] [--manual-ticks] [--tick-ms N] [--serial dev] [--operator-type T]\n");
+            fprintf(stderr, "usage: qcel-modes [--modes file] [--server /dev/qcel/0] [--tick-ms N] [--serial dev] [--operator-type T]\n");
             return 2;
         }
     }
@@ -521,7 +552,9 @@ int main(int argc, char **argv)
     if (file && (rc = slurp(file, text, QCEL_MD_MAX_FILE, &len)) != 0) { fprintf(stderr, "qcel-modes: %s: %s\n", file, strerror(rc)); return 2; }
     rc = qcel_modes_load(file ? text : NULL, file ? len : 0, &mf, &line);
     if (rc) { fprintf(stderr, "qcel-modes: %s: mode file error %d at line %u\n", file ? file : "(built-in)", rc, line); return 2; }
+#ifdef QCEL_TEST_HOOKS
     if (cfg.server[0] && cfg.fake) { fprintf(stderr, "qcel-modes: --server and --fake-server exclude each other\n"); return 2; }
+#endif
     if (cfg.server[0]) {
         rc = srv_open(cfg.server);
         if (rc) { fprintf(stderr, "qcel-modes: cannot open %s: %s\n", cfg.server, strerror(rc)); return 1; }
@@ -571,8 +604,12 @@ int main(int argc, char **argv)
     signal(SIGPIPE, SIG_IGN);
     if (!cfg.manual && pthread_create(&th, NULL, timer_thread, NULL) == 0) pthread_detach(th);
     if (cfg.serial[0] && pthread_create(&th, NULL, serial_thread, NULL) == 0) pthread_detach(th);
+#ifdef QCEL_TEST_HOOKS
     qcel_log(SLOG2_INFO, "qcel-modes: serving /dev/qcel/mode in mode %s%s%s", mf.mode[ctl.cur].name,
              cfg.manual ? ", manual ticks" : "", cfg.fake ? ", fake server" : "");
+#else
+    qcel_log(SLOG2_INFO, "qcel-modes: serving /dev/qcel/mode in mode %s", mf.mode[ctl.cur].name);
+#endif
 
     dc = dispatch_context_alloc(dpp);
     for (;;) {
