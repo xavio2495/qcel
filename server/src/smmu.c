@@ -18,6 +18,7 @@
 #include <sys/neutrino.h>
 #include <sys/slog2.h>
 #include <smmu.h>
+#include "../../core/pairing.h"
 
 #define PULSE_FAULT (_PULSE_CODE_MINAVAIL + 1)
 #define PAGE_MASK ((uint64_t)QCEL_PAGE - 1)
@@ -33,7 +34,8 @@ struct qcel_smmu {
     struct sigevent ev;
     pthread_t thr;
     uint64_t maps, unmaps, faults;
-    int probing;                             /* the start-up self-test is running; its faults are expected */
+    qcel_pairing pair;                       /* faults waiting for the job that caused them, and DMA-error completions waiting for a fault */
+    uint64_t unattributed, ambiguous;
     struct rng rg[MAX_RNG];                  /* scratch for one job's ranges; guarded by s->lock */
     struct smmu_map_entry ent[MAX_RNG];
 };
@@ -210,49 +212,75 @@ void qcel_hook_job_unmap(struct qcel_server *s, struct qcel_jobrec *j)
 
 /* ---- X5: a transgression becomes a killed context ---- */
 
-/* Which context owns the DMA? The job the device says it is running (CUR_JOB_ID) first; failing that the
-   only running job; failing that the context of the latest job that completed with a DMA error (the fault
-   can be handled after the device has already finished and reported it, and the job record is gone by then).
-   Returns the context slot, -1 for the server's own probe, -2 when nobody can be blamed. */
-static int attribute(struct qcel_server *s, uint64_t *job_id)
-{
-    uint32_t cur = s->dev.ops->cur_job ? s->dev.ops->cur_job(&s->dev) : 0;
-    unsigned i, running = 0;
-    int only = -1;
+/* A fault is blamed on a context only when it pairs with a DMA-error completion of one of that context's jobs (see
+   core/pairing.h). The device's own idea of the running job is not used: by the time a fault is handled it may have
+   moved on to someone else's job. Anything unpaired or ambiguous is logged and counted, and kills nobody. */
+#define PAIR_MAX_AGE_NS (200ull * 1000000ull)
 
-    *job_id = 0;
-    /* A job that has already completed with a DMA error is the culprit of the fault being handled now: by the
-       time the fault is handled the device may be running someone else's job, so this is checked first. */
-    if (!s->smmu->probing && s->last_dma_ctx_id) {
-        for (i = 0; i < QCEL_MAX_CTX; i++)
-            if (s->ctx[i].used && s->ctx[i].id == s->last_dma_ctx_id) return (int)i;
-    }
-    if (cur) {
-        for (i = 0; i < QCEL_MAX_INFLIGHT; i++) {
-            const qcel_inflight *f = &s->dev.jobs.s[i];
-            if (!f->used || f->job_id != cur) continue;
-            if (f->ctx == QCEL_SELFTEST_CTX) return -1;
-            if (f->ctx >= 1 && f->ctx <= QCEL_MAX_JOBS && s->jobs[f->ctx - 1].state == J_RUNNING) {
-                *job_id = s->jobs[f->ctx - 1].id;
-                return s->jobs[f->ctx - 1].ctx_slot;
+static uint64_t mono_ns(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+static void act(struct qcel_server *s, const qcel_pair_verdict *v, unsigned n)
+{
+    unsigned k, i;
+
+    for (k = 0; k < n; k++) {
+        switch (v[k].kind) {
+        case QCEL_PAIR_KILL: {
+            int slot = -1;
+            for (i = 0; i < QCEL_MAX_CTX; i++)
+                if (s->ctx[i].used && s->ctx[i].id == v[k].ctx_id) slot = (int)i;
+            if (slot < 0) {
+                qcel_log(SLOG2_INFO, "smmu: DMA fault addr %#llx paired with context %llu, which has already gone",
+                         (unsigned long long)v[k].addr, (unsigned long long)v[k].ctx_id);
+            } else {
+                struct qcel_ctxrec *c = &s->ctx[slot];
+                int running = 0, rc;
+                for (i = 0; i < QCEL_MAX_JOBS; i++)
+                    if (s->jobs[i].state == J_RUNNING && s->jobs[i].ctx_slot == slot) running = 1;
+                qcel_log(SLOG2_ERROR, "smmu: DMA fault addr %#llx flags %#x paired with the DMA error of job %llu: context %llu pid %d",
+                         (unsigned long long)v[k].addr, v[k].flags, (unsigned long long)v[k].job_id,
+                         (unsigned long long)c->id, (int)c->pid);
+                rc = qcel_ctx_kill_locked(s, slot);
+                qcel_log(SLOG2_ERROR, "smmu: context %llu %s", (unsigned long long)v[k].ctx_id, rc == 0 ? "killed" : "was already dead");
+                /* still on the device after a fault it should have stopped: do not trust it, start it clean */
+                if (running && s->dev.ops->faulted && s->dev.ops->faulted(&s->dev)) {
+                    qcel_log(SLOG2_ERROR, "smmu: device still reports a fault with the job running, resetting it");
+                    qcel_fail_all(s);
+                }
             }
+            break; }
+        case QCEL_PAIR_PROBE:
+            qcel_log(SLOG2_INFO, "smmu: DMA fault addr %#llx flags %#x during the server's own probe", (unsigned long long)v[k].addr, v[k].flags);
+            break;
+        case QCEL_PAIR_UNATTRIBUTED:
+            s->smmu->unattributed++;
+            qcel_log(SLOG2_ERROR, "smmu: unattributed DMA fault at %#llx: no job reported a DMA error for it, nobody killed",
+                     (unsigned long long)v[k].addr);
+            break;
+        case QCEL_PAIR_AMBIGUOUS:
+            s->smmu->ambiguous++;
+            qcel_log(SLOG2_ERROR, "smmu: ambiguous DMA fault at %#llx: more than one context reported a DMA error, nobody killed",
+                     (unsigned long long)v[k].addr);
+            break;
         }
     }
-    for (i = 0; i < QCEL_MAX_JOBS; i++)
-        if (s->jobs[i].state == J_RUNNING) { running++; only = i; }
-    if (running == 1) { *job_id = s->jobs[only].id; return s->jobs[only].ctx_slot; }
-    if (s->smmu->probing) return -1;
-    if (s->last_dma_ctx_id) {
-        for (i = 0; i < QCEL_MAX_CTX; i++)
-            if (s->ctx[i].used && s->ctx[i].id == s->last_dma_ctx_id) return (int)i;
-    }
-    return -2;
+}
+
+void qcel_smmu_completion(struct qcel_server *s, uint64_t ctx_id, uint64_t job_id, int dma_error)
+{
+    qcel_pair_verdict v[8];
+    if (!s->smmu) return;
+    act(s, v, qcel_pair_completion(&s->smmu->pair, ctx_id, job_id, dma_error, mono_ns(), v, 8));
 }
 
 static void handle_fault(struct qcel_server *s, const struct smmu_status *st)
 {
-    int slot, rc;
-    uint64_t job_id;
+    qcel_pair_verdict v[8];
 
     if (st->devid.type != SDT_PCI || st->devid.pci.bus != PCI_BUS(s->hw.bdf) ||
         st->devid.pci.dev != PCI_DEV(s->hw.bdf) || st->devid.pci.func != PCI_FUNC(s->hw.bdf)) {
@@ -260,31 +288,19 @@ static void handle_fault(struct qcel_server *s, const struct smmu_status *st)
         return;
     }
     s->smmu->faults++;
-    slot = attribute(s, &job_id);
-    if (slot >= 0) {
-        struct qcel_ctxrec *c = &s->ctx[slot];
-        int still_running = 0;
-        unsigned i;
-        for (i = 0; i < QCEL_MAX_JOBS; i++)
-            if (s->jobs[i].state == J_RUNNING && s->jobs[i].ctx_slot == slot) still_running = 1;
-        qcel_log(SLOG2_ERROR, "smmu: DMA fault addr %#llx flags %#x: job %llu (0 = already finished) context %llu pid %d",
-                 (unsigned long long)st->fault_addr, st->flags, (unsigned long long)job_id,
-                 (unsigned long long)c->id, (int)c->pid);
-        rc = qcel_ctx_kill_locked(s, slot);
-        qcel_log(SLOG2_ERROR, "smmu: context %llu %s", (unsigned long long)c->id, rc == 0 ? "killed" : "was already dead");
-        s->last_dma_ctx_id = 0;
-        /* still on the device after a fault it should have stopped: do not trust it, start it clean */
-        if (still_running && s->dev.ops->faulted && s->dev.ops->faulted(&s->dev)) {
-            qcel_log(SLOG2_ERROR, "smmu: device still reports a fault with the job running, resetting it");
-            qcel_fail_all(s);
-        }
-    } else if (slot == -1) {
-        qcel_log(SLOG2_INFO, "smmu: DMA fault addr %#llx flags %#x during the server's own probe", (unsigned long long)st->fault_addr, st->flags);
-    } else {
-        qcel_log(SLOG2_ERROR, "smmu: DMA fault addr %#llx flags %#x, no job could be blamed", (unsigned long long)st->fault_addr, st->flags);
-    }
+    act(s, v, qcel_pair_fault(&s->smmu->pair, st->fault_addr, st->flags, mono_ns(), v, 8));
     if (st->flags & SSF_DROPPED_FAULTS) qcel_log(SLOG2_WARNING, "smmu: further faults were dropped by smmuman");
 }
+
+#ifdef QCEL_TEST_HOOKS
+void qcel_smmu_fake_fault(struct qcel_server *s, uint64_t addr)
+{
+    qcel_pair_verdict v[8];
+    if (!s->smmu) return;
+    s->smmu->faults++;
+    act(s, v, qcel_pair_fault(&s->smmu->pair, addr, 0, mono_ns(), v, 8));
+}
+#endif
 
 static void *fault_thread(void *arg)
 {
@@ -293,7 +309,19 @@ static void *fault_thread(void *arg)
     struct smmu_status st;
 
     for (;;) {
-        if (MsgReceivePulse(s->smmu->chid, &pulse, sizeof pulse, NULL) == -1) continue;
+        if (qcel_pair_pending(&s->smmu->pair)) {     /* a fault is waiting for its job: give it a bounded time */
+            uint64_t ns = PAIR_MAX_AGE_NS;
+            TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_RECEIVE, NULL, &ns, NULL);
+        }
+        if (MsgReceivePulse(s->smmu->chid, &pulse, sizeof pulse, NULL) == -1) {
+            if (errno == ETIMEDOUT) {
+                qcel_pair_verdict v[8];
+                pthread_mutex_lock(&s->lock);
+                act(s, v, qcel_pair_expire(&s->smmu->pair, mono_ns(), PAIR_MAX_AGE_NS, v, 8));
+                pthread_mutex_unlock(&s->lock);
+            }
+            continue;
+        }
         if (pulse.code != PULSE_FAULT) continue;
         /* the notification is one-shot and faults are not queued: arm again before reading */
         if (smmu_xfer_notify(&s->smmu->ev) == -1) qcel_log(SLOG2_ERROR, "smmu: re-arming the fault notification failed (%d)", errno);
@@ -419,7 +447,6 @@ int qcel_smmu_selftest(struct qcel_server *s)
 
     pthread_mutex_lock(&s->lock);
     c0 = s->completed; f0 = s->failed;
-    s->smmu->probing = 1;
     if (probe_job(s, &sg, &ok) != 0 || !ok) {
         qcel_log(SLOG2_ERROR, "smmu self-test: a job over mapped memory did not complete cleanly");
         bad = 1;
@@ -438,7 +465,6 @@ int qcel_smmu_selftest(struct qcel_server *s)
         qcel_log(SLOG2_WARNING, "smmu self-test: the device cannot inject faults, so blocked DMA was not verified");
     }
     s->completed = c0; s->failed = f0;   /* the probe jobs are not the clients' */
-    s->smmu->probing = 0;
     pthread_mutex_unlock(&s->lock);
     (void)qcel_smmu_unmap(s, data.bus, 4096);
     (void)qcel_smmu_unmap(s, sg.bus, 4096);

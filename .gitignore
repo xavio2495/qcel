@@ -17,3 +17,10 @@ build/
 *.sdp
 qnxsdp-env.sh
 __pycache__/
+
+# libFuzzer artefacts (crashes, timeouts, slow inputs): turn them into corpus seeds, never commit them raw
+crash-*
+leak-*
+timeout-*
+oom-*
+slow-unit-*

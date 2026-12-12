@@ -495,7 +495,8 @@ void qcel_complete_job(struct qcel_server *s, struct qcel_jobrec *j, const struc
 
     if (j->sg_slot != 0xff) s->sg_busy &= ~((uint64_t)1 << j->sg_slot);
     qcel_hook_job_unmap(s, j); /* strict: close the window before the buffers can be released */
-    if (cqe->status == QCEL_E_DMA) s->last_dma_ctx_id = c->id;
+    /* evidence for the fault path only if the device itself reported it: a job that never ran is not */
+    qcel_smmu_completion(s, c->id, j->id, cqe->status == QCEL_E_DMA && j->sg_slot != 0xff);
     job_unref(s, j);
     if (c->running) c->running--;
     if (s->test_fault_running == (unsigned)(j - s->jobs) + 1u) s->test_fault_running = 0;
@@ -541,6 +542,7 @@ void qcel_on_irq(void *arg, int vector)
         if (ctx[i] == QCEL_SELFTEST_CTX) { /* the built-in self-test owns no job record */
             s->completed++;
             if (out[i].status != QCEL_E_OK) s->failed++;
+            qcel_smmu_completion(s, 0, 0, out[i].status == QCEL_E_DMA);
         } else if (ctx[i] >= 1 && ctx[i] <= QCEL_MAX_JOBS && s->jobs[ctx[i] - 1].state == J_RUNNING) {
             qcel_complete_job(s, &s->jobs[ctx[i] - 1], &out[i], now);
         } else {
@@ -638,6 +640,8 @@ int qcel_test_hook(struct qcel_server *s, int slot, uint32_t kind, uint64_t arg)
         s->test_budget_slot1 = (unsigned)slot + 1;
     } else if (kind == QCEL_TEST_BAD_DESC) {
         s->test_baddesc_slot1 = (unsigned)slot + 1;
+    } else if (kind == QCEL_TEST_FAKE_FAULT) {
+        qcel_smmu_fake_fault(s, arg);
     } else {
         rc = EINVAL;
     }
