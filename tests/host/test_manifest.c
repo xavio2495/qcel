@@ -191,6 +191,11 @@ int main(void)
     }
     /* an accel section is optional */
     CHECK(parse("[device]\npci=\"1af4:1000\"\nbars=[0]\nirq=\"msi:0\"\npath=\"/a\"\n[dma]\npool=\"/b\"\nwindow=\"4K\"\nconfine=\"strict\"\n[security]\nsecpol_type=\"t\"\n", &line) == QCEL_MF_OK);
+    {
+        static const char none[] = "[device]\npci=\"1af4:1000\"\nbars=[0]\nirq=\"msi:0\"\npath=\"/a\"\n[dma]\npool=\"/b\"\nwindow=\"4K\"\nconfine=\"none\"\n[security]\nsecpol_type=\"t\"\n";
+        qcel_manifest nm;
+        CHECK(qcel_manifest_parse(none, sizeof none - 1, &nm, &line) == QCEL_MF_OK && nm.confine_none && !nm.strict);
+    }
     CHECK(parse("pci = \"1af4:1000\"\n", &line) == QCEL_MF_E_SECTION && line == 1);
     CHECK(parse("", &line) == QCEL_MF_E_MISSING);
     /* NUL, size, line length, NULL args */

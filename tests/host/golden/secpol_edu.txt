@@ -9,8 +9,9 @@ allow qcel_drv_t self:ability {
     prot_exec
     map_fixed
     public_channel
+    smmu/attach
     rsrcdbmgr
-    channel_connect:slogger_t,pci_server_t
+    channel_connect:slogger_t,pci_server_t,smmuman_t
 };
 
 allow_attach qcel_drv_t {

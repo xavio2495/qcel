@@ -90,6 +90,9 @@ static int build(const qcel_manifest *m, const qcel_pci_facts *f, qcel_plan *p)
     for (i = 0; i < sizeof derived_named / sizeof derived_named[0]; i++)
         if ((rc = push(p, QCEL_AB_NAMED, 0, 0, derived_named[i]))) return rc;
 
+    /* Putting the device behind the IOMMU window needs the smmuman attach ability; confine = none does not. */
+    if (!m->confine_none && (rc = push(p, QCEL_AB_NAMED, 0, 0, "smmu/attach"))) return rc;
+
     for (i = 0; i < m->n_abilities; i++) {
         const char *a = m->abilities[i];
         unsigned k, ok = 0;
@@ -169,7 +172,9 @@ int qcel_secpol_render(const qcel_manifest *m, const qcel_plan *p, char *buf, un
         put(&s, "\n");
     }
     /* The driver logs and talks to the PCI server; these are the image's type names for them. */
-    put(&s, "    channel_connect:slogger_t,pci_server_t\n");
+    put(&s, "    channel_connect:slogger_t,pci_server_t");
+    if (!m->confine_none) put(&s, ",smmuman_t");   /* the IOMMU manager, reached to build the window */
+    put(&s, "\n");
     put(&s, "};\n\n");
     put(&s, "allow_attach "); put(&s, m->secpol_type); put(&s, " {\n    ");
     put(&s, m->path); put(&s, "\n};\n");
