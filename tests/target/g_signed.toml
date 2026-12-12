@@ -1,0 +1,12 @@
+# Mode file for the signed-profile checks: the daemon takes profiles from a signed set, and from nowhere else.
+[mode.lab]
+accel.clk_div = 2
+accel.queue_depth = 2
+accel.max_job_cycles = 1_000_000
+
+[policy]
+default = "balanced"
+operator.uid = 0
+profiles.key = "/proc/boot/sp_key.pub"
+profiles.set = "/tmp/profiles.signed"
+profiles.state = "/tmp/profiles.version"

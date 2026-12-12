@@ -182,6 +182,11 @@ static void bad(void)
         { "[policy]\nspeed = 1\n", QCEL_MD_E_KEY, 2 },
         { "[policy]\naccel.clk_div = 1\n", QCEL_MD_E_KEY, 2 },
         { "[policy]\ndwell = 1\ndwell = 2\n", QCEL_MD_E_DUP, 3 },
+        { "[policy]\nprofiles.key = \"/k\"\n", QCEL_MD_E_MISSING, 1 },
+        { "[policy]\nprofiles.key = \"/k\"\nprofiles.set = \"/s\"\n", QCEL_MD_E_MISSING, 1 },
+        { "[policy]\nprofiles.key = \"k\"\nprofiles.set = \"/s\"\nprofiles.state = \"/v\"\n", QCEL_MD_E_PATH, 2 },
+        { "[policy]\nprofiles.key = \"/a/../k\"\n", QCEL_MD_E_PATH, 2 },
+        { "[policy]\nprofiles.key = \"/k\"\nprofiles.key = \"/k\"\n", QCEL_MD_E_DUP, 3 },
     };
     unsigned i, line;
     char full[1024];
@@ -250,6 +255,56 @@ static void policy(void)
         CHECK(qcel_modes_load(good_policy, strlen(good_policy), &d, &line) == QCEL_MD_OK);
         n = qcel_modes_render(&d, buf, sizeof buf);
         CHECK(n > 0 && qcel_modes_load(buf, (size_t)n, &e, &line) == QCEL_MD_OK && memcmp(&d, &e, sizeof d) == 0);
+    }
+}
+
+static void signed_set(void)
+{
+    static const char base_text[] =
+        "[mode.lab]\naccel.clk_div = 2\naccel.queue_depth = 2\naccel.max_job_cycles = 1_000_000\n"
+        "[profile.old_t.lab]\naccel.max_job_cycles = 5\n"
+        "[policy]\nprofiles.key = \"/etc/k.pub\"\nprofiles.set = \"/etc/set\"\nprofiles.state = \"/var/v\"\n";
+    qcel_modefile base, out;
+    unsigned line = 0;
+    static const struct { const char *text; int rc; } bad[] = {
+        { "[mode.x]\naccel.clk_div = 1\naccel.queue_depth = 1\naccel.max_job_cycles = 1\n", QCEL_MD_E_SECTION },
+        { "[policy]\ndwell = 1\n", QCEL_MD_E_SECTION },
+        { "[profile.v_t.nomode]\nadvice.variant = \"x\"\n", QCEL_MD_E_REF },
+        { "[profile.v_t.lab]\nadvice.variant = \"x\"\n[mode.x]\n", QCEL_MD_E_SECTION },
+        { "[profile.v_t.lab]\naccel.clk_div = 2\n", QCEL_MD_E_KEY },
+        { "[profile.v_t.lab]\nadvice.variant = \"x\"\n[profile.v_t.lab]\nadvice.variant = \"y\"\n", QCEL_MD_E_DUP },
+        { "accel.max_job_cycles = 5\n", QCEL_MD_E_SECTION },
+        { "[profile.v_t.lab]\n", QCEL_MD_E_MISSING },
+    };
+    unsigned i;
+
+    CHECK(qcel_modes_load(base_text, sizeof base_text - 1, &base, &line) == QCEL_MD_OK);
+    CHECK(base.policy.has_profile_set && !strcmp(base.policy.profiles_key, "/etc/k.pub") && !strcmp(base.policy.profiles_set, "/etc/set") &&
+          !strcmp(base.policy.profiles_state, "/var/v") && base.n_profiles == 1);
+    {   /* what a signed set holds replaces the file's profiles; the modes and policy are the daemon's own */
+        static const char set[] = "[profile.\"vision_t\".\"lab\"]\naccel.max_job_cycles = 400000\n\n[profile.\"vision_t\".\"quiet\"]\nadvice.variant = \"small\"\n";
+        CHECK(qcel_modes_load_profiles(&base, set, sizeof set - 1, &out, &line) == QCEL_MD_OK);
+        CHECK(out.n_profiles == 2 && !strcmp(out.profile[0].type, "vision_t") && out.profile[0].max_job_cycles == 400000 &&
+              out.n_modes == base.n_modes && out.policy.has_profile_set && base.n_profiles == 1 && !strcmp(base.profile[0].type, "old_t"));
+        CHECK(qcel_modes_load_profiles(&base, "", 0, &out, &line) == QCEL_MD_OK && out.n_profiles == 0 && out.n_modes == base.n_modes);   /* an empty set clears them */
+    }
+    for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        int rc = qcel_modes_load_profiles(&base, bad[i].text, strlen(bad[i].text), &out, &line);
+        if (rc != bad[i].rc) { printf("signed set case %u: got %d want %d\n", i, rc, bad[i].rc); exit(1); }
+        CHECK(out.n_modes == 0 && out.n_profiles == 0);                      /* nothing half-loaded, and the base is untouched */
+        CHECK(base.n_profiles == 1);
+    }
+    CHECK(qcel_modes_load_profiles(NULL, "", 0, &out, &line) == QCEL_MD_E_ARG && qcel_modes_load_profiles(&base, NULL, 4, &out, &line) == QCEL_MD_E_ARG);
+    {   /* the render of a profiles-only file is what a tuner signs, and it loads back */
+        qcel_modefile only;
+        char buf[2048];
+        int n;
+        memset(&only, 0, sizeof only);
+        only.n_profiles = 1;
+        strcpy(only.profile[0].type, "vision_t"); strcpy(only.profile[0].mode, "lab");
+        only.profile[0].has_max_job_cycles = 1; only.profile[0].max_job_cycles = 12345;
+        n = qcel_modes_render(&only, buf, sizeof buf);
+        CHECK(n > 0 && qcel_modes_load_profiles(&base, buf, (size_t)n, &out, &line) == QCEL_MD_OK && out.n_profiles == 1 && out.profile[0].max_job_cycles == 12345);
     }
 }
 
@@ -410,6 +465,7 @@ int main(void)
     bad();
     load();
     policy();
+    signed_set();
     roundtrip();
     mutate();
     printf("modes: ok (built-ins, ~100 invalid/edge cases, 3000 round trips, 60000 random edits)\n");

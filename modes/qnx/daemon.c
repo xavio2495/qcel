@@ -32,6 +32,7 @@
 #include "../serial.h"
 #include "knobs.h"
 #include "server_if.h"
+#include "../profset.h"
 #include "../../server/src/hw.h"
 
 #define MSG_MAX 1024
@@ -135,6 +136,63 @@ static void push_profiles(void)
     }
 }
 
+/* ---- the signed profile set ---- */
+static char ps_note[300];
+static uint64_t ps_version;
+static dispatch_t *g_dpp;
+static resmgr_attr_t g_ra;
+static resmgr_connect_funcs_t g_cf;
+static resmgr_io_funcs_t g_io;
+static char typed[QCEL_MD_MAX_PROFILES][QCEL_MD_TYPE_LEN];
+static unsigned n_typed;
+static int attach(dispatch_t *dpp, resmgr_attr_t *ra, resmgr_connect_funcs_t *cf, resmgr_io_funcs_t *io,
+                  const char *path, int kind, mode_t perm, const char *type);
+
+/* One read-only node per secpol type that has a profile; new types appear when a signed set brings them. */
+static void attach_types(void)
+{
+    unsigned i, j;
+    for (i = 0; i < mf.n_profiles; i++) {
+        char path[128];
+        int seen = 0;
+        for (j = 0; j < n_typed; j++) if (!strcmp(typed[j], mf.profile[i].type)) seen = 1;
+        if (seen || n_typed == QCEL_MD_MAX_PROFILES) continue;
+        snprintf(path, sizeof path, "/dev/qcel/profiles/%s", mf.profile[i].type);
+        if (attach(g_dpp, &g_ra, &g_cf, &g_io, path, N_PROFILE_TYPE, 0444, mf.profile[i].type) == 0)
+            snprintf(typed[n_typed++], sizeof typed[0], "%s", mf.profile[i].type);
+    }
+}
+
+/* Loads the signed set named by the policy. Any refusal is logged with its reason and the set already in force stays:
+   the daemon never runs on a profile it could not verify. Lock held. Returns 0 if a new set is now in force. */
+static int profiles_reload(void)
+{
+    static qcel_modefile out;
+    char why[240];
+    uint64_t ver = 0;
+    int rc;
+
+    if (!mf.has_policy || !mf.policy.has_profile_set) {
+        snprintf(ps_note, sizeof ps_note, "profile set: none configured");
+        return -1;
+    }
+    rc = qcel_ps_load(&mf.policy, &mf, qcel_ed25519_verify, &out, &ver, why, sizeof why);
+    if (rc != QCEL_PS_OK) {
+        qcel_log(rc == QCEL_PS_E_ROLLBACK ? SLOG2_WARNING : SLOG2_ERROR, "signed profile set: %s", why);
+        if (ps_version) snprintf(ps_note, sizeof ps_note, "profile set: version %llu in force; last refusal: %.200s", (unsigned long long)ps_version, why);
+        else snprintf(ps_note, sizeof ps_note, "profile set: none in force; last refusal: %.200s", why);
+        return -1;
+    }
+    memcpy(mf.profile, out.profile, sizeof mf.profile);
+    mf.n_profiles = out.n_profiles;
+    ps_version = ver;
+    snprintf(ps_note, sizeof ps_note, "profile set: version %llu in force (%u profiles)", (unsigned long long)ver, mf.n_profiles);
+    qcel_log(SLOG2_INFO, "signed profile set: %s", why);
+    push_profiles();
+    attach_types();
+    return 0;
+}
+
 /* Whatever changed the mode in force, the knobs follow. Lock held. */
 static void after_input(void)
 {
@@ -189,6 +247,13 @@ static int render_status(char *buf, size_t cap)
     m = qcel_knobs_render(&krep, buf + n, cap - (size_t)n);
     if (m < 0) return -1;
     n += m;
+    if (mf.has_policy && mf.policy.has_profile_set) {
+        char f[320];
+        snprintf(f, sizeof f, "%s\n", ps_note);
+        if ((size_t)n + strlen(f) + 1 > cap) return -1;
+        memcpy(buf + n, f, strlen(f) + 1);
+        n += (int)strlen(f);
+    }
     if (cfg.server[0]) {
         char f[200];
         snprintf(f, sizeof f, "%s\n", prof_note);
@@ -316,6 +381,7 @@ static int input_line(char *l)
         }
     }
     if (nt == 0) return EINVAL;
+    if (nt == 2 && !strcmp(tok[0], "profiles") && !strcmp(tok[1], "reload")) return profiles_reload() == 0 ? 0 : EACCES;
 #ifdef QCEL_TEST_HOOKS
     if (cfg.manual && nt == 1 && !strcmp(tok[0], "tick")) { do_tick(1); return 0; }
     if (cfg.manual && nt == 2 && !strcmp(tok[0], "tick")) {
@@ -560,6 +626,17 @@ int main(int argc, char **argv)
         if (rc) { fprintf(stderr, "qcel-modes: cannot open %s: %s\n", cfg.server, strerror(rc)); return 1; }
         ops.admit = srv_admit; ops.apply = srv_apply; ops.shed = srv_shed; ops.at_risk = srv_at_risk;
     }
+    /* Profiles come only from a signed set. A production daemon takes no profile tables from the mode file at all; a test
+       build does, for the tests that predate signing, but never alongside a configured signed set. */
+#ifdef QCEL_TEST_HOOKS
+    if (mf.has_policy && mf.policy.has_profile_set && mf.n_profiles) {
+#else
+    if (mf.n_profiles) {
+#endif
+        fprintf(stderr, "qcel-modes: %s: profile tables in the mode file are not signed; they come from a signed set (policy profiles.*)\n",
+                file ? file : "(built-in)");
+        return 2;
+    }
     qcel_ser_init(&ser);
     rc = qcel_ctl_init(&ctl, &mf, &ops, 0);
     if (rc) { fprintf(stderr, "qcel-modes: cannot start: %d\n", rc); return 1; }
@@ -578,15 +655,11 @@ int main(int argc, char **argv)
         attach(dpp, &ra, &cf, &io, "/dev/qcel/profile", N_PROFILE_SELF, 0444, NULL) ||
         attach(dpp, &ra, &cf, &io, "/dev/qcel/modes-in", N_INPUT, 0200, NULL))
         return 1;
-    for (i = 0; i < mf.n_profiles; i++) {                       /* one node per secpol type that has a profile, once */
-        unsigned j;
-        char path[128];
-        int seen = 0;
-        for (j = 0; j < i; j++) if (!strcmp(mf.profile[j].type, mf.profile[i].type)) seen = 1;
-        if (seen) continue;
-        snprintf(path, sizeof path, "/dev/qcel/profiles/%s", mf.profile[i].type);
-        if (attach(dpp, &ra, &cf, &io, path, N_PROFILE_TYPE, 0444, mf.profile[i].type)) return 1;
-    }
+    g_dpp = dpp; g_ra = ra; g_cf = cf; g_io = io;
+    pthread_mutex_lock(&lk);
+    if (mf.has_policy && mf.policy.has_profile_set) (void)profiles_reload();   /* a refusal is logged; the daemon starts without profiles */
+    attach_types();
+    pthread_mutex_unlock(&lk);
     if (cfg.server[0]) {                                        /* the device's THERMAL interrupt, as a pulse on our own channel */
         struct sigevent ev;
         int code = pulse_attach(dpp, MSG_FLAG_ALLOC_PULSE, 0, on_thermal_pulse, NULL);

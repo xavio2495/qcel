@@ -1,9 +1,13 @@
 CC = gcc
+# The signed-profile loader is tested against real Ed25519 when OpenSSL is installed.
+OSSL_TEST := $(if $(shell pkg-config --exists openssl && echo y),ossl-test)
+OSSL_SRC = tests/host/ossl_profset.c $(CORE) modes/crypto/verify.c
+OSSL_FLAGS = -D_POSIX_C_SOURCE=200809L $(shell pkg-config --cflags --libs openssl 2>/dev/null)
 CFLAGS = -std=c99 -Wall -Wextra -Werror -O2
 CORE = $(wildcard core/*.c confine/*.c modes/*.c) server/src/devcore.c server/src/plugin_null.c
 TESTS = $(patsubst tests/host/%.c,build/%,$(wildcard tests/host/test_*.c))
 
-test: $(TESTS) cli-test
+test: $(TESTS) cli-test $(OSSL_TEST)
 	@for t in $(TESTS); do $$t || exit 1; done
 
 # The host-side secpol generator must reproduce the golden fragment from a facts file.
@@ -37,8 +41,21 @@ build/%: tests/host/%.c $(CORE) $(wildcard core/*.h confine/*.h modes/*.h server
 	@mkdir -p build
 	$(CC) $(CFLAGS) -o $@ $< $(CORE)
 
+ossl-test: build/ossl_profset
+	@build/ossl_profset
+
+# Makes the signed sets for the on-target daemon test (throwaway key, nothing written but the sets and the public key)
+build/mksigned: tests/host/mksigned.c $(CORE) $(wildcard core/*.h modes/*.h)
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(OSSL_FLAGS) -o $@ tests/host/mksigned.c $(CORE) $(OSSL_FLAGS)
+
+build/ossl_profset: $(OSSL_SRC) $(wildcard core/*.h modes/*.h)
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(OSSL_FLAGS) -o $@ tests/host/ossl_profset.c $(CORE) modes/crypto/verify.c $(OSSL_FLAGS)
+
 sanitize:
 	@mkdir -p build
+	@[ -z "$(OSSL_TEST)" ] || { $(CC) $(CFLAGS) $(OSSL_FLAGS) -g -fsanitize=address,undefined -fno-sanitize-recover=all -o build/san_ossl_profset tests/host/ossl_profset.c $(CORE) modes/crypto/verify.c $(OSSL_FLAGS) && build/san_ossl_profset >/dev/null || exit 1; }
 	@for t in $(wildcard tests/host/test_*.c); do \
 	  $(CC) $(CFLAGS) -g -fsanitize=address,undefined -fno-sanitize-recover=all -o build/san_$$(basename $$t .c) $$t $(CORE) && build/san_$$(basename $$t .c) || exit 1; done
 
@@ -66,4 +83,4 @@ cppcheck:
 clean:
 	rm -rf build
 
-.PHONY: cli-test fuzz-long fuzz-smoke sanitize test cppcheck clean
+.PHONY: ossl-test cli-test fuzz-long fuzz-smoke sanitize test cppcheck clean

@@ -221,11 +221,12 @@ static int parse_path(const char **pp, char seg[MAX_SEG][SEG_LEN], int *n)
 
 enum { K_CLK = 1, K_QDEPTH = 2, K_JOB = 4, K_BATCH = 8, K_POOL = 16, K_DVFS = 32, K_VARIANT = 64,
        K_TENTER = 128, K_TEXIT = 256, K_TMODE = 512, K_BATT = 1024, K_DEFAULT = 2048, K_DWELL = 4096, K_RMAX = 8192,
-       K_RWIN = 16384, K_OPUID = 32768 };
+       K_RWIN = 16384, K_OPUID = 32768, K_PKEY = 65536, K_PSET = 131072, K_PSTATE = 262144 };
 
 typedef struct {
     qcel_modefile *out;
     int builtin;              /* the text being parsed is the built-in one */
+    int profiles_only;        /* a signed profile set: nothing but profile tables */
     int kind;                 /* 0 none, 1 mode, 2 profile, 3 policy */
     qcel_mode *cm;
     qcel_md_profile *cp;
@@ -250,6 +251,9 @@ static int close_section(state *st, unsigned *err_line)
         if (t && t != (K_TENTER | K_TEXIT | K_TMODE)) { *err_line = st->sec_line; return QCEL_MD_E_MISSING; }
         if (t && po->thermal_exit >= po->thermal_enter) { *err_line = st->sec_line; return QCEL_MD_E_VALUE; }   /* exit below enter */
         if (!!(st->seen & K_RMAX) != !!(st->seen & K_RWIN)) { *err_line = st->sec_line; return QCEL_MD_E_MISSING; }
+        {   unsigned ps = st->seen & (K_PKEY | K_PSET | K_PSTATE);
+            if (ps && ps != (K_PKEY | K_PSET | K_PSTATE)) { *err_line = st->sec_line; return QCEL_MD_E_MISSING; }   /* all three or none */
+            st->out->policy.has_profile_set = ps ? 1 : 0; }
         st->out->policy.has_thermal = t ? 1 : 0;
         st->pol_line = st->sec_line;
     }
@@ -263,6 +267,7 @@ static int open_section(state *st, char seg[MAX_SEG][SEG_LEN], int n)
     unsigned i;
 
     st->seen = 0;
+    if (st->profiles_only && !(n == 3 && !strcmp(seg[0], "profile"))) return QCEL_MD_E_SECTION;   /* a signed set holds profiles only */
     if (n == 2 && !strcmp(seg[0], "mode")) {
         if (!mode_name_ok(seg[1])) return QCEL_MD_E_NAME;
         for (i = 0; i < o->n_modes; i++)
@@ -411,6 +416,9 @@ static int set_policy_key(state *st, char seg[MAX_SEG][SEG_LEN], int n, const ch
     else if (n == 2 && !strcmp(seg[0], "rate") && !strcmp(seg[1], "max")) bit = K_RMAX;
     else if (n == 2 && !strcmp(seg[0], "rate") && !strcmp(seg[1], "window")) bit = K_RWIN;
     else if (n == 2 && !strcmp(seg[0], "operator") && !strcmp(seg[1], "uid")) bit = K_OPUID;
+    else if (n == 2 && !strcmp(seg[0], "profiles") && !strcmp(seg[1], "key")) bit = K_PKEY;
+    else if (n == 2 && !strcmp(seg[0], "profiles") && !strcmp(seg[1], "set")) bit = K_PSET;
+    else if (n == 2 && !strcmp(seg[0], "profiles") && !strcmp(seg[1], "state")) bit = K_PSTATE;
     else if (n == 2 && !strcmp(seg[0], "machine")) {
         unsigned i;
         if (!token_ok(seg[1])) return QCEL_MD_E_NAME;
@@ -443,6 +451,11 @@ static int set_policy_key(state *st, char seg[MAX_SEG][SEG_LEN], int n, const ch
         if (bit == K_DWELL) { po->dwell = (uint32_t)v; po->has_dwell = 1; }
         else if (bit == K_RMAX) { po->rate_max = (uint32_t)v; po->has_rate = 1; }
         else po->rate_window = (uint32_t)v;
+        break;
+    case K_PKEY: case K_PSET: case K_PSTATE:
+        if ((rc = parse_str(&p, str, sizeof str)) != 0) return rc;
+        if (!path_ok(str)) return QCEL_MD_E_PATH;
+        memcpy(bit == K_PKEY ? po->profiles_key : bit == K_PSET ? po->profiles_set : po->profiles_state, str, strlen(str) + 1);
         break;
     case K_OPUID:
         if ((rc = parse_uint(&p, &v)) != 0) return rc;
@@ -542,7 +555,7 @@ static int set_key(state *st, char seg[MAX_SEG][SEG_LEN], int n, const char **pp
     return QCEL_MD_OK;
 }
 
-static int parse_into(qcel_modefile *out, int builtin, const char *buf, size_t len, unsigned *err_line)
+static int parse_into(qcel_modefile *out, int builtin, int profiles_only, const char *buf, size_t len, unsigned *err_line)
 {
     state st;
     size_t pos = 0;
@@ -552,7 +565,7 @@ static int parse_into(qcel_modefile *out, int builtin, const char *buf, size_t l
     unsigned first_prof = out->n_profiles;
 
     memset(&st, 0, sizeof st);
-    st.out = out; st.builtin = builtin;
+    st.out = out; st.builtin = builtin; st.profiles_only = profiles_only;
     if (len > QCEL_MD_MAX_FILE) { *err_line = 0; return QCEL_MD_E_TOOBIG; }
     if (len && memchr(buf, 0, len)) {
         for (i = 0; i < len && buf[i]; i++) if (buf[i] == '\n') line++;
@@ -627,7 +640,7 @@ int qcel_modes_parse(const char *buf, size_t len, qcel_modefile *out, unsigned *
     if (!out) return QCEL_MD_E_ARG;
     memset(out, 0, sizeof *out);
     if (!buf && len) return QCEL_MD_E_ARG;
-    rc = parse_into(out, 0, buf, len, e);
+    rc = parse_into(out, 0, 0, buf, len, e);
     if (rc) memset(out, 0, sizeof *out);
     return rc;
 }
@@ -638,7 +651,7 @@ int qcel_modes_defaults(qcel_modefile *out)
     int rc;
     if (!out) return QCEL_MD_E_ARG;
     memset(out, 0, sizeof *out);
-    rc = parse_into(out, 1, qcel_modes_builtin_text, strlen(qcel_modes_builtin_text), &line);
+    rc = parse_into(out, 1, 0, qcel_modes_builtin_text, strlen(qcel_modes_builtin_text), &line);
     if (rc) memset(out, 0, sizeof *out);
     return rc;
 }
@@ -651,7 +664,23 @@ int qcel_modes_load(const char *user, size_t len, qcel_modefile *out, unsigned *
     if (!out) return QCEL_MD_E_ARG;
     if (!user && len) { memset(out, 0, sizeof *out); return QCEL_MD_E_ARG; }
     if ((rc = qcel_modes_defaults(out)) != 0) return rc;
-    rc = parse_into(out, 0, user ? user : "", len, e);
+    rc = parse_into(out, 0, 0, user ? user : "", len, e);
+    if (rc) memset(out, 0, sizeof *out);
+    return rc;
+}
+
+int qcel_modes_load_profiles(const qcel_modefile *base, const char *text, size_t len, qcel_modefile *out, unsigned *err_line)
+{
+    unsigned dummy, *e = err_line ? err_line : &dummy;
+    int rc;
+
+    *e = 0;
+    if (!out) return QCEL_MD_E_ARG;
+    if (!base || (!text && len)) { memset(out, 0, sizeof *out); return QCEL_MD_E_ARG; }
+    *out = *base;
+    out->n_profiles = 0;
+    memset(out->profile, 0, sizeof out->profile);
+    rc = parse_into(out, 0, 1, text ? text : "", len, e);
     if (rc) memset(out, 0, sizeof *out);
     return rc;
 }
@@ -750,6 +779,11 @@ int qcel_modes_render(const qcel_modefile *m, char *buf, size_t cap)
             putf(&s, "rate.window = %llu%.0llu\n", po->rate_window, 0);
         }
         if (po->has_operator_uid) putf(&s, "operator.uid = %llu%.0llu\n", po->operator_uid, 0);
+        if (po->has_profile_set) {
+            put(&s, "profiles.key = \""); put(&s, po->profiles_key); put(&s, "\"\n");
+            put(&s, "profiles.set = \""); put(&s, po->profiles_set); put(&s, "\"\n");
+            put(&s, "profiles.state = \""); put(&s, po->profiles_state); put(&s, "\"\n");
+        }
         for (i = 0; i < po->n_machine; i++) {
             put(&s, "machine.\""); put(&s, po->machine[i].state); put(&s, "\" = \""); put(&s, po->machine[i].mode); put(&s, "\"\n");
         }
