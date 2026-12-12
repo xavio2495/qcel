@@ -48,7 +48,7 @@ int main(int argc, char **argv)
     const char *modes_path = NULL, *signed_path = NULL, *pub_path = NULL, *log_path = NULL, *out_path = NULL, *check_path = NULL;
     int a;
 
-    for (a = 1; a < argc; a++) {
+    for (a = 1; a < argc; a += 2) { /* every option takes one value */
         const char *o = argv[a], *v = a + 1 < argc ? argv[a + 1] : NULL;
         if (!v) goto usage;
         if (!strcmp(o, "--modes")) modes_path = v;
@@ -58,7 +58,6 @@ int main(int argc, char **argv)
         else if (!strcmp(o, "--out")) out_path = v;
         else if (!strcmp(o, "--check")) check_path = v;
         else goto usage;
-        a++;
     }
     if (check_path) {
         long n = slurp(check_path, doc, QCEL_CF_MAX_OUT);
