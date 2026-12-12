@@ -1,6 +1,6 @@
 CC = gcc
 CFLAGS = -std=c99 -Wall -Wextra -Werror -O2
-CORE = $(wildcard core/*.c confine/*.c) server/src/devcore.c server/src/plugin_null.c
+CORE = $(wildcard core/*.c confine/*.c modes/*.c) server/src/devcore.c server/src/plugin_null.c
 TESTS = $(patsubst tests/host/%.c,build/%,$(wildcard tests/host/test_*.c))
 
 test: $(TESTS) cli-test
@@ -15,7 +15,7 @@ build/qcel-confine-host: confine/qnx/main.c $(wildcard confine/*.c confine/*.h)
 	@mkdir -p build
 	$(CC) $(CFLAGS) -D_POSIX_C_SOURCE=200809L -o $@ confine/qnx/main.c $(wildcard confine/*.c)
 
-build/%: tests/host/%.c $(CORE) $(wildcard core/*.h confine/*.h server/src/plugin.h)
+build/%: tests/host/%.c $(CORE) $(wildcard core/*.h confine/*.h modes/*.h server/src/plugin.h)
 	@mkdir -p build
 	$(CC) $(CFLAGS) -o $@ $< $(CORE)
 
@@ -41,7 +41,7 @@ fuzz-run-%: tests/fuzz/fuzz_%.c $(CORE)
 	@echo "$*: $$(grep 'cov:' build/fuzz_$*.log | tail -1)"
 
 cppcheck:
-	cppcheck --error-exitcode=1 --enable=warning,portability --std=c99 core confine server/src/devcore.c server/src/plugin_null.c tests/host
+	cppcheck --error-exitcode=1 --enable=warning,portability --std=c99 core confine modes server/src/devcore.c server/src/plugin_null.c tests/host
 
 clean:
 	rm -rf build
