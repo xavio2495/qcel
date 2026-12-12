@@ -219,16 +219,19 @@ static int parse_path(const char **pp, char seg[MAX_SEG][SEG_LEN], int *n)
     return QCEL_MD_OK;
 }
 
-enum { K_CLK = 1, K_QDEPTH = 2, K_JOB = 4, K_BATCH = 8, K_POOL = 16, K_DVFS = 32, K_VARIANT = 64 };
+enum { K_CLK = 1, K_QDEPTH = 2, K_JOB = 4, K_BATCH = 8, K_POOL = 16, K_DVFS = 32, K_VARIANT = 64,
+       K_TENTER = 128, K_TEXIT = 256, K_TMODE = 512, K_BATT = 1024, K_DEFAULT = 2048, K_DWELL = 4096, K_RMAX = 8192,
+       K_RWIN = 16384, K_OPUID = 32768 };
 
 typedef struct {
     qcel_modefile *out;
     int builtin;              /* the text being parsed is the built-in one */
-    int kind;                 /* 0 none, 1 mode, 2 profile */
+    int kind;                 /* 0 none, 1 mode, 2 profile, 3 policy */
     qcel_mode *cm;
     qcel_md_profile *cp;
     unsigned seen, sec_line;
     unsigned prof_line[QCEL_MD_MAX_PROFILES];
+    unsigned pol_line;
 } state;
 
 static int close_section(state *st, unsigned *err_line)
@@ -240,6 +243,15 @@ static int close_section(state *st, unsigned *err_line)
     if (st->kind == 2 && !(st->seen & (K_JOB | K_BATCH | K_POOL | K_VARIANT))) {
         *err_line = st->sec_line;
         return QCEL_MD_E_MISSING;
+    }
+    if (st->kind == 3) {
+        const qcel_md_policy *po = &st->out->policy;
+        unsigned t = st->seen & (K_TENTER | K_TEXIT | K_TMODE);
+        if (t && t != (K_TENTER | K_TEXIT | K_TMODE)) { *err_line = st->sec_line; return QCEL_MD_E_MISSING; }
+        if (t && po->thermal_exit >= po->thermal_enter) { *err_line = st->sec_line; return QCEL_MD_E_VALUE; }   /* exit below enter */
+        if (!!(st->seen & K_RMAX) != !!(st->seen & K_RWIN)) { *err_line = st->sec_line; return QCEL_MD_E_MISSING; }
+        st->out->policy.has_thermal = t ? 1 : 0;
+        st->pol_line = st->sec_line;
     }
     st->kind = 0;
     return QCEL_MD_OK;
@@ -274,6 +286,13 @@ static int open_section(state *st, char seg[MAX_SEG][SEG_LEN], int n)
         memcpy(st->cp->type, seg[1], strlen(seg[1]) + 1);
         memcpy(st->cp->mode, seg[2], strlen(seg[2]) + 1);
         st->kind = 2;
+        return QCEL_MD_OK;
+    }
+    if (n == 1 && !strcmp(seg[0], "policy")) {
+        if (o->has_policy) return QCEL_MD_E_DUP;
+        o->has_policy = 1;
+        memset(&o->policy, 0, sizeof o->policy);
+        st->kind = 3;
         return QCEL_MD_OK;
     }
     return QCEL_MD_E_SECTION;
@@ -374,6 +393,70 @@ static int parse_sched(const char **pp, qcel_md_sched *s)
     return QCEL_MD_OK;
 }
 
+static int set_policy_key(state *st, char seg[MAX_SEG][SEG_LEN], int n, const char **pp)
+{
+    qcel_md_policy *po = &st->out->policy;
+    const char *p = *pp;
+    uint64_t v;
+    char str[QCEL_MD_PATH_LEN];
+    unsigned bit = 0;
+    int rc;
+
+    if (n == 2 && !strcmp(seg[0], "thermal") && !strcmp(seg[1], "enter")) bit = K_TENTER;
+    else if (n == 2 && !strcmp(seg[0], "thermal") && !strcmp(seg[1], "exit")) bit = K_TEXIT;
+    else if (n == 2 && !strcmp(seg[0], "thermal") && !strcmp(seg[1], "mode")) bit = K_TMODE;
+    else if (n == 2 && !strcmp(seg[0], "power") && !strcmp(seg[1], "battery")) bit = K_BATT;
+    else if (n == 1 && !strcmp(seg[0], "default")) bit = K_DEFAULT;
+    else if (n == 1 && !strcmp(seg[0], "dwell")) bit = K_DWELL;
+    else if (n == 2 && !strcmp(seg[0], "rate") && !strcmp(seg[1], "max")) bit = K_RMAX;
+    else if (n == 2 && !strcmp(seg[0], "rate") && !strcmp(seg[1], "window")) bit = K_RWIN;
+    else if (n == 2 && !strcmp(seg[0], "operator") && !strcmp(seg[1], "uid")) bit = K_OPUID;
+    else if (n == 2 && !strcmp(seg[0], "machine")) {
+        unsigned i;
+        if (!token_ok(seg[1])) return QCEL_MD_E_NAME;
+        for (i = 0; i < po->n_machine; i++)
+            if (!strcmp(po->machine[i].state, seg[1])) return QCEL_MD_E_DUP;
+        if (po->n_machine == QCEL_MD_MAX_MACHINE) return QCEL_MD_E_LIMIT;
+        if ((rc = parse_str(&p, str, sizeof str)) != 0) return rc;
+        if (!mode_name_ok(str)) return QCEL_MD_E_NAME;
+        memcpy(po->machine[po->n_machine].state, seg[1], strlen(seg[1]) + 1);
+        memcpy(po->machine[po->n_machine].mode, str, strlen(str) + 1);
+        po->n_machine++;
+        *pp = p;
+        return QCEL_MD_OK;
+    } else return QCEL_MD_E_KEY;
+    if (st->seen & bit) return QCEL_MD_E_DUP;
+    switch (bit) {
+    case K_TENTER: case K_TEXIT:
+        if ((rc = parse_uint(&p, &v)) != 0) return rc;
+        if (v > 200000) return QCEL_MD_E_VALUE;
+        if (bit == K_TENTER) po->thermal_enter = (uint32_t)v; else po->thermal_exit = (uint32_t)v;
+        break;
+    case K_TMODE: case K_BATT: case K_DEFAULT:
+        if ((rc = parse_str(&p, str, sizeof str)) != 0) return rc;
+        if (!mode_name_ok(str)) return QCEL_MD_E_NAME;
+        memcpy(bit == K_TMODE ? po->thermal_mode : bit == K_BATT ? po->battery_mode : po->default_mode, str, strlen(str) + 1);
+        break;
+    case K_DWELL: case K_RMAX: case K_RWIN:
+        if ((rc = parse_uint(&p, &v)) != 0) return rc;
+        if (v > QCEL_MD_TICKS_MAX || (bit != K_DWELL && v == 0)) return QCEL_MD_E_VALUE;
+        if (bit == K_DWELL) { po->dwell = (uint32_t)v; po->has_dwell = 1; }
+        else if (bit == K_RMAX) { po->rate_max = (uint32_t)v; po->has_rate = 1; }
+        else po->rate_window = (uint32_t)v;
+        break;
+    case K_OPUID:
+        if ((rc = parse_uint(&p, &v)) != 0) return rc;
+        if (v > 0xffffffffu) return QCEL_MD_E_VALUE;
+        po->operator_uid = (uint32_t)v; po->has_operator_uid = 1;
+        break;
+    default:
+        return QCEL_MD_E_KEY;
+    }
+    st->seen |= bit;
+    *pp = p;
+    return QCEL_MD_OK;
+}
+
 static int set_key(state *st, char seg[MAX_SEG][SEG_LEN], int n, const char **pp)
 {
     const char *p = *pp;
@@ -384,6 +467,7 @@ static int set_key(state *st, char seg[MAX_SEG][SEG_LEN], int n, const char **pp
     int mode = st->kind == 1;
 
     if (st->kind == 0) return QCEL_MD_E_SECTION;
+    if (st->kind == 3) return set_policy_key(st, seg, n, pp);
     if (n == 2 && !strcmp(seg[0], "accel") && !strcmp(seg[1], "clk_div")) bit = K_CLK;
     else if (n == 2 && !strcmp(seg[0], "accel") && !strcmp(seg[1], "queue_depth")) bit = K_QDEPTH;
     else if (n == 2 && !strcmp(seg[0], "accel") && !strcmp(seg[1], "max_job_cycles")) bit = K_JOB;
@@ -518,6 +602,17 @@ static int parse_into(qcel_modefile *out, int builtin, const char *buf, size_t l
     for (i = first_prof; i < out->n_profiles; i++) {   /* every profile names a mode that exists */
         if (!qcel_modes_find(out, out->profile[i].mode)) { *err_line = st.prof_line[i]; return QCEL_MD_E_REF; }
     }
+    if (out->has_policy) {          /* every mode the policy names exists */
+        const qcel_md_policy *po = &out->policy;
+        const char *names[3 + QCEL_MD_MAX_MACHINE];
+        unsigned nn = 0;
+        if (po->has_thermal) names[nn++] = po->thermal_mode;
+        if (po->battery_mode[0]) names[nn++] = po->battery_mode;
+        if (po->default_mode[0]) names[nn++] = po->default_mode;
+        for (i = 0; i < po->n_machine; i++) names[nn++] = po->machine[i].mode;
+        for (i = 0; i < nn; i++)
+            if (!qcel_modes_find(out, names[i])) { *err_line = st.pol_line; return QCEL_MD_E_REF; }
+    }
     return QCEL_MD_OK;
 fail:
     *err_line = line;
@@ -560,6 +655,9 @@ int qcel_modes_load(const char *user, size_t len, qcel_modefile *out, unsigned *
     if (rc) memset(out, 0, sizeof *out);
     return rc;
 }
+
+int qcel_modes_name_ok(const char *s) { return s && mode_name_ok(s); }
+int qcel_modes_token_ok(const char *s) { return s && token_ok(s); }
 
 const qcel_mode *qcel_modes_find(const qcel_modefile *m, const char *name)
 {
@@ -634,6 +732,27 @@ int qcel_modes_render(const qcel_modefile *m, char *buf, size_t cap)
         if (p->has_batch_window) { put(&s, "accel.batch_window = "); put_dur(&s, p->batch_window); put(&s, "\n"); }
         if (p->has_dma_pool) { put(&s, "accel.dma_pool = \""); put(&s, p->dma_pool); put(&s, "\"\n"); }
         if (p->has_variant) { put(&s, "advice.variant = \""); put(&s, p->variant); put(&s, "\"\n"); }
+        put(&s, "\n");
+    }
+    if (m->has_policy) {
+        const qcel_md_policy *po = &m->policy;
+        put(&s, "[policy]\n");
+        if (po->has_thermal) {
+            putf(&s, "thermal.enter = %llu%.0llu\n", po->thermal_enter, 0);
+            putf(&s, "thermal.exit = %llu%.0llu\n", po->thermal_exit, 0);
+            put(&s, "thermal.mode = \""); put(&s, po->thermal_mode); put(&s, "\"\n");
+        }
+        if (po->battery_mode[0]) { put(&s, "power.battery = \""); put(&s, po->battery_mode); put(&s, "\"\n"); }
+        if (po->default_mode[0]) { put(&s, "default = \""); put(&s, po->default_mode); put(&s, "\"\n"); }
+        if (po->has_dwell) putf(&s, "dwell = %llu%.0llu\n", po->dwell, 0);
+        if (po->has_rate) {
+            putf(&s, "rate.max = %llu%.0llu\n", po->rate_max, 0);
+            putf(&s, "rate.window = %llu%.0llu\n", po->rate_window, 0);
+        }
+        if (po->has_operator_uid) putf(&s, "operator.uid = %llu%.0llu\n", po->operator_uid, 0);
+        for (i = 0; i < po->n_machine; i++) {
+            put(&s, "machine.\""); put(&s, po->machine[i].state); put(&s, "\" = \""); put(&s, po->machine[i].mode); put(&s, "\"\n");
+        }
         put(&s, "\n");
     }
     if (s.over) { buf[0] = '\0'; return -1; }

@@ -1,0 +1,12 @@
+[policy]
+thermal.enter = 70000
+thermal.exit = 60000
+thermal.mode = "quiet"
+power.battery = "quiet"
+default = "balanced"
+dwell = 3
+rate.max = 4
+rate.window = 100
+operator.uid = 1000
+machine.carrying = "deadline-first"
+machine."idle" = "balanced"
