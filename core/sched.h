@@ -14,17 +14,19 @@ typedef struct {
     uint64_t cost;   /* worst-case job cycles C, > 0 */
     uint64_t period; /* minimum inter-arrival T, > 0 */
     uint64_t deadline;
-    uint32_t prio;   /* distinct per task */
+    uint32_t prio;
 } qcel_task;
 
 #define QCEL_RTA_MAX_TASKS 64
 
 /* Non-preemptive fixed-priority response time of task i:
    R = C_i + B_i + sum over higher-priority j of ceil(R / T_j) * C_j,
-   with B_i the largest cost among lower-priority tasks. QCEL_OK with *r_out
+   with the sum over every other task of equal or higher priority (equal
+   priority is FIFO, so it counts) and B_i the largest cost among strictly
+   lower-priority tasks. QCEL_OK with *r_out
    set when R <= deadline; QCEL_E_UNSCHED when it exceeds the deadline, the
    arithmetic overflows or the iteration bound is hit; QCEL_E_INVAL for NULL,
-   i >= n, n > QCEL_RTA_MAX_TASKS, zero cost or period, or equal priorities. */
+   i >= n, n > QCEL_RTA_MAX_TASKS, or zero cost or period. */
 int qcel_response_time(const qcel_task *ts, unsigned n, unsigned i, uint64_t *r_out);
 
 #endif

@@ -23,11 +23,8 @@ int qcel_response_time(const qcel_task *ts, unsigned n, unsigned i, uint64_t *r_
     unsigned j, it;
 
     if (!ts || !r_out || n > QCEL_RTA_MAX_TASKS || i >= n) return QCEL_E_INVAL;
-    for (j = 0; j < n; j++) {
-        unsigned k;
+    for (j = 0; j < n; j++)
         if (ts[j].cost == 0 || ts[j].period == 0) return QCEL_E_INVAL;
-        for (k = j + 1; k < n; k++) if (ts[k].prio == ts[j].prio) return QCEL_E_INVAL;
-    }
     base = 0; /* B_i */
     for (j = 0; j < n; j++) if (ts[j].prio < ts[i].prio && ts[j].cost > base) base = ts[j].cost;
     if (base > UINT64_MAX - ts[i].cost) return QCEL_E_UNSCHED;
@@ -38,7 +35,7 @@ int qcel_response_time(const qcel_task *ts, unsigned n, unsigned i, uint64_t *r_
         next = base;
         for (j = 0; j < n; j++) {
             uint64_t q, term;
-            if (ts[j].prio <= ts[i].prio) continue;
+            if (j == i || ts[j].prio < ts[i].prio) continue; /* equal priority is FIFO: counts */
             q = r / ts[j].period + (r % ts[j].period != 0);
             if (q > UINT64_MAX / ts[j].cost) return QCEL_E_UNSCHED;
             term = q * ts[j].cost;

@@ -121,31 +121,46 @@ QCEL_STATIC_ASSERT(cancel_size, sizeof(qcel_cancel_t) == 16);
 QCEL_STATIC_ASSERT(submit_dims_off, offsetof(qcel_submit_t, dims) == 64);
 QCEL_STATIC_ASSERT(submit_job_off, offsetof(qcel_submit_t, job_id) == 88);
 
-/* devctl numbers. On QNX the macros come from <devctl.h>; elsewhere a local
-   shim gives each command a distinct number so host tests can check them. */
+/* devctl numbers: class 0x05 (the miscellaneous class), commands 0xC0..0xCF.
+   Encoding: (size << 16) | (class << 8) | cmd | direction in the top two bits
+   (to driver 0x80000000, from driver 0x40000000). The size field is 14 bits. */
+#define QCEL_DCMD_CLASS 0x05
 #ifdef __QNX__
 #include <devctl.h>
-#define QCEL_DCMD_CLASS 0x51 /* class id; confirm against the SDP before relying on it */
-#define QCEL_DIO_NONE(cmd)  __DION(QCEL_DCMD_CLASS, cmd)
-#define QCEL_DIO_IN(cmd, t) __DIOT(QCEL_DCMD_CLASS, cmd, t)
-#define QCEL_DIO_OUT(cmd, t) __DIOF(QCEL_DCMD_CLASS, cmd, t)
+#include <sys/siginfo.h>
+#define QCEL_DIO_IN(cmd, t)    __DIOT(QCEL_DCMD_CLASS, cmd, t)
+#define QCEL_DIO_OUT(cmd, t)   __DIOF(QCEL_DCMD_CLASS, cmd, t)
 #define QCEL_DIO_INOUT(cmd, t) __DIOTF(QCEL_DCMD_CLASS, cmd, t)
 #else
-#define QCEL_DCMD_CLASS 0x51
-#define QCEL_DIO_NONE(cmd)  (((uint32_t)QCEL_DCMD_CLASS << 8) | (cmd))
-#define QCEL_DIO_IN(cmd, t) (QCEL_DIO_NONE(cmd) | (1u << 30) | ((uint32_t)sizeof(t) << 16))
-#define QCEL_DIO_OUT(cmd, t) (QCEL_DIO_NONE(cmd) | (2u << 30) | ((uint32_t)sizeof(t) << 16))
-#define QCEL_DIO_INOUT(cmd, t) (QCEL_DIO_NONE(cmd) | (3u << 30) | ((uint32_t)sizeof(t) << 16))
+#define QCEL_DIO_BASE(cmd, t) (((uint32_t)sizeof(t) << 16) | ((uint32_t)QCEL_DCMD_CLASS << 8) | (cmd))
+#define QCEL_DIO_IN(cmd, t)    (QCEL_DIO_BASE(cmd, t) | 0x80000000u)
+#define QCEL_DIO_OUT(cmd, t)   (QCEL_DIO_BASE(cmd, t) | 0x40000000u)
+#define QCEL_DIO_INOUT(cmd, t) (QCEL_DIO_BASE(cmd, t) | 0xC0000000u)
 #endif
 
-#define DCMD_QCEL_VERSION QCEL_DIO_OUT(1, qcel_version_t)
-#define DCMD_QCEL_CAPS    QCEL_DIO_OUT(2, qcel_caps_t)
-#define DCMD_QCEL_IMPORT  QCEL_DIO_INOUT(3, qcel_import_t)
-#define DCMD_QCEL_RELEASE QCEL_DIO_IN(4, qcel_release_t)
-#define DCMD_QCEL_SUBMIT  QCEL_DIO_INOUT(5, qcel_submit_t)
-#define DCMD_QCEL_WAIT    QCEL_DIO_INOUT(6, qcel_wait_t)
-#define DCMD_QCEL_POLL    QCEL_DIO_INOUT(7, qcel_poll_t)
-#define DCMD_QCEL_CANCEL  QCEL_DIO_IN(8, qcel_cancel_t)
+/* Payloads must fit the 14-bit size field. */
+QCEL_STATIC_ASSERT(version_fits, sizeof(qcel_version_t) < 16384);
+QCEL_STATIC_ASSERT(caps_fits, sizeof(qcel_caps_t) < 16384);
+QCEL_STATIC_ASSERT(import_fits, sizeof(qcel_import_t) < 16384);
+QCEL_STATIC_ASSERT(release_fits, sizeof(qcel_release_t) < 16384);
+QCEL_STATIC_ASSERT(submit_fits, sizeof(qcel_submit_t) < 16384);
+QCEL_STATIC_ASSERT(wait_fits, sizeof(qcel_wait_t) < 16384);
+QCEL_STATIC_ASSERT(poll_fits, sizeof(qcel_poll_t) < 16384);
+QCEL_STATIC_ASSERT(cancel_fits, sizeof(qcel_cancel_t) < 16384);
+
+#define DCMD_QCEL_VERSION QCEL_DIO_OUT(0xC0, qcel_version_t)
+#define DCMD_QCEL_CAPS    QCEL_DIO_OUT(0xC1, qcel_caps_t)
+#define DCMD_QCEL_IMPORT  QCEL_DIO_INOUT(0xC2, qcel_import_t)
+#define DCMD_QCEL_RELEASE QCEL_DIO_IN(0xC3, qcel_release_t)
+#define DCMD_QCEL_SUBMIT  QCEL_DIO_INOUT(0xC4, qcel_submit_t)
+#define DCMD_QCEL_WAIT    QCEL_DIO_INOUT(0xC5, qcel_wait_t)
+#define DCMD_QCEL_POLL    QCEL_DIO_INOUT(0xC6, qcel_poll_t)
+#define DCMD_QCEL_CANCEL  QCEL_DIO_IN(0xC7, qcel_cancel_t)
+
+#ifdef __QNX__
+/* Payload is the client's struct sigevent, registered with MsgRegisterEvent. */
+#define DCMD_QCEL_SET_EVENT QCEL_DIO_IN(0xC8, struct sigevent)
+#endif
 
 #ifdef __cplusplus
 }

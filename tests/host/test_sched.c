@@ -17,7 +17,7 @@ static int brute(const qcel_task *ts, unsigned n, unsigned i, uint64_t *out)
     for (r = base; r <= ts[i].deadline; r++) {
         uint64_t f = base;
         for (j = 0; j < n; j++)
-            if (ts[j].prio > ts[i].prio) f += (r + ts[j].period - 1) / ts[j].period * ts[j].cost;
+            if (j != i && ts[j].prio >= ts[i].prio) f += (r + ts[j].period - 1) / ts[j].period * ts[j].cost;
         if (f <= r) { *out = r; return 1; }
     }
     return 0;
@@ -42,11 +42,7 @@ int main(void)
             ts[j].cost = 1 + rnd() % 10;
             ts[j].period = 5 + rnd() % 60;
             ts[j].deadline = 5 + rnd() % 80;
-            ts[j].prio = (uint32_t)(j * 3 + rnd() % 3); /* distinct */
-        }
-        for (j = n; j > 1; j--) { /* shuffle priorities among tasks */
-            unsigned k = (unsigned)(rnd() % j);
-            uint32_t tmp = ts[j - 1].prio; ts[j - 1].prio = ts[k].prio; ts[k].prio = tmp;
+            ts[j].prio = (uint32_t)(rnd() % 4); /* ties are common */
         }
         i = (unsigned)(rnd() % n);
         {
@@ -61,7 +57,7 @@ int main(void)
     ts[0].cost = 0; ts[0].period = 1; ts[0].deadline = 1; ts[0].prio = 0;
     CHECK(qcel_response_time(ts, 1, 0, &r) == QCEL_E_INVAL);
     ts[0].cost = 1; ts[1] = ts[0];
-    CHECK(qcel_response_time(ts, 2, 0, &r) == QCEL_E_INVAL); /* equal priorities */
+    CHECK(qcel_response_time(ts, 2, 0, &r) == QCEL_E_UNSCHED); /* equal priority interferes */
     CHECK(qcel_response_time(ts, 1, 1, &r) == QCEL_E_INVAL);
     CHECK(qcel_response_time(NULL, 1, 0, &r) == QCEL_E_INVAL);
     CHECK(qcel_response_time(ts, 1, 0, NULL) == QCEL_E_INVAL);
