@@ -75,6 +75,7 @@ qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-stron
 echo "[perms=0755] qcel-modes-prod=$vm/bin/qcel-modes-prod" >> "$vm/local/snippets/ifs_files.custom.tests"
 echo "[perms=0755] qcel-modes=$vm/bin/qcel-modes" >> "$vm/local/snippets/ifs_files.custom.tests"
 echo "[perms=0755] g_modes.sh=$repo/tests/target/g_modes.sh" >> "$vm/local/snippets/ifs_files.custom.tests"
+echo "[perms=0755] n7_casefile.sh=$repo/tests/target/n7_casefile.sh" >> "$vm/local/snippets/ifs_files.custom.tests"
 echo "[perms=0644] g_modes.toml=$repo/tests/target/g_modes.toml" >> "$vm/local/snippets/ifs_files.custom.tests"
 for mf in "$repo"/tests/target/*.manifest; do
   [ -e "$mf" ] && echo "[perms=0644] $(basename "$mf")=$mf" >> "$vm/local/snippets/ifs_files.custom.tests"
