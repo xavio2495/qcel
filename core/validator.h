@@ -15,7 +15,8 @@ enum {
     QCEL_E_DIMS = -4,   /* dims overflow, are zero, or do not match the lengths */
     QCEL_E_2BIG = -5,   /* estimated cycles exceed the cap, or cannot be computed */
     QCEL_E_NOSPC = -6,  /* buffer table full */
-    QCEL_E_EXIST = -7   /* buffer id already in use */
+    QCEL_E_EXIST = -7,  /* buffer id already in use */
+    QCEL_E_UNSCHED = -8 /* no response-time bound within the deadline */
 };
 
 typedef struct {
