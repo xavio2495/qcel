@@ -149,7 +149,8 @@ enum {
     QCEL_TEST_IRQ_STORM = 4,  /* the next job's completion is followed by spurious interrupts */
     QCEL_TEST_BUDGET_ONE = 100, /* the next job is dispatched with a device budget of 1 cycle */
     QCEL_TEST_BAD_DESC = 101, /* the next job is dispatched with a corrupted descriptor */
-    QCEL_TEST_KILL_SELF = 102 /* kills the calling context as the confinement layer would */
+    QCEL_TEST_KILL_SELF = 102, /* kills the calling context as the confinement layer would */
+    QCEL_TEST_FAKE_FAULT = 103 /* the IOMMU fault path sees a fault at `arg` that no job caused */
 };
 typedef struct {
     qcel_hdr hdr;
