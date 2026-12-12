@@ -6,6 +6,7 @@
 #include <string.h>
 #include <inttypes.h>
 #include "../lib/libqcel.c"
+#include "../tests/target/qnum.h"
 
 int main(int argc, char **argv)
 {
@@ -37,7 +38,9 @@ int main(int argc, char **argv)
         const char *k = argv[2];
         uint32_t kind = !strcmp(k, "hang") ? QCEL_TEST_HANG : !strcmp(k, "badcqe") ? QCEL_TEST_BAD_CQE :
                         !strcmp(k, "dmaoob") ? QCEL_TEST_DMA_OOB : !strcmp(k, "storm") ? QCEL_TEST_IRQ_STORM : 0;
-        if (!kind || (rc = qcel_test(fd, kind, argc > 3 ? strtoull(argv[3], NULL, 0) : 0))) return 1;
+        unsigned long long addr = 0;
+        if (argc > 3 && qnum(argv[3], 0, ~0ull, &addr)) { fprintf(stderr, "qcel-ctl: address must be a number\n"); return 2; }
+        if (!kind || (rc = qcel_test(fd, kind, addr))) return 1;
         printf("armed %s for the next job\n", k);
 #endif
     } else {

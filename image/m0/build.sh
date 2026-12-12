@@ -34,6 +34,10 @@ done
 # The server, cross-compiled by its own makefile into a scratch directory
 make -s -C "$here/../../server" BUILD="$vm/server" EXTRA_CFLAGS=-DQCEL_TEST_HOOKS
 echo "[perms=0755] qcel-server=$vm/server/qcel-server" >> "$vm/local/snippets/ifs_files.custom.tests"
+# The production build, without the test-only devctl: the hostile-input client runs against this one
+make -s -C "$here/../../server" BUILD="$vm/server-prod"
+echo "[perms=0755] qcel-server-prod=$vm/server-prod/qcel-server" >> "$vm/local/snippets/ifs_files.custom.tests"
+echo "[perms=0644] qcel.slm.xml=$here/qcel.slm.xml" >> "$vm/local/snippets/ifs_files.custom.tests"
 # Binaries built elsewhere (e.g. tests from another repo) can be added: EXTRA_IFS_BINS="/abs/a /abs/b"
 for bin in ${EXTRA_IFS_BINS:-}; do
   [ -f "$bin" ] || { echo "EXTRA_IFS_BINS: $bin not found" >&2; exit 1; }

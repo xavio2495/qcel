@@ -1,3 +1,6 @@
 # IOMMU manager and its Intel VT-d backend
 sbin/smmuman
 lib/dll/smmu-vtd.so
+# System launch and monitor, used as the driver's supervisor in the restart test
+usr/sbin/slm
+bin/slmctl

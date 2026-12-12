@@ -17,6 +17,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include "../../lib/libqcel.c"
+#include "qnum.h"
 
 #define LEN 256u
 #define SLOTS 16u
@@ -41,10 +42,16 @@ int main(int argc, char **argv)
     qcel_caps_t caps;
     const char *tag;
 
-    if (argc < 5) return 2;
-    jobs = (unsigned)atoi(argv[1]); prio = atoi(argv[2]); outstanding = (unsigned)atoi(argv[3]);
+    {
+        unsigned long long a, b, c;
+        if (argc < 5 || argc > 6 || qnum(argv[1], 1, 100000000ull, &a) || qnum(argv[2], 1, 255, &b) || qnum(argv[3], 1, SLOTS, &c) ||
+            (strcmp(argv[4], "pulse") && strcmp(argv[4], "wait"))) {
+            fprintf(stderr, "usage: m3_load <jobs >=1> <priority 1..255> <outstanding 1..%u> <wait|pulse> [tag]\n", SLOTS);
+            return 2;
+        }
+        jobs = (unsigned)a; prio = (int)b; outstanding = (unsigned)c;
+    }
     pulse = !strcmp(argv[4], "pulse"); tag = argc > 5 ? argv[5] : argv[2];
-    if (jobs == 0 || outstanding == 0 || outstanding > SLOTS) return 2;
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (pthread_setschedprio(pthread_self(), prio) != 0) { printf("M3 load %s: FAIL setprio\n", tag); return 1; }
 

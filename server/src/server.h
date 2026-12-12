@@ -89,7 +89,7 @@ struct qcel_server {
 int qcel_jobs_init(struct qcel_server *s);   /* starts the dispatcher thread */
 int qcel_ctx_open(struct qcel_server *s, int *slot);
 void qcel_ctx_close(struct qcel_server *s, int slot);
-int qcel_buf_import(struct qcel_server *s, int slot, uint64_t handle, uint64_t size, uint32_t flags, uint32_t *buf_id);
+int qcel_buf_import(struct qcel_server *s, int slot, int client_pid, uint64_t handle, uint64_t size, uint32_t flags, uint32_t *buf_id);
 int qcel_buf_release(struct qcel_server *s, int slot, uint32_t buf_id);
 int qcel_job_submit(struct qcel_server *s, int slot, int prio, const qcel_submit_t *w, uint64_t *job_id, uint64_t *est);
 /* 0 and *out filled; -1 when the reply is deferred until the job completes; else an errno */

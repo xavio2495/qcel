@@ -1,0 +1,8 @@
+<!-- Keeps the driver running: if it exits abnormally SLM starts it again after the back-off. -->
+<SLM:system>
+  <SLM:component name="qcel-server">
+    <SLM:command>/proc/boot/qcel-server</SLM:command>
+    <SLM:repair backoff="1">restart</SLM:repair>
+    <SLM:waitfor wait="pathname">/dev/qcel/0</SLM:waitfor>
+  </SLM:component>
+</SLM:system>

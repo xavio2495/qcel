@@ -120,7 +120,7 @@ static int do_devctl(resmgr_context_t *ctp, io_devctl_t *msg, void *vocb)
         qcel_stats_fill(srv, &m.stats);
         break;
     case QCEL_CMD_IMPORT:
-        rc = qcel_buf_import(srv, slot, m.import.shm_handle, m.import.size, m.import.flags, &m.import.buf_id);
+        rc = qcel_buf_import(srv, slot, (int)ctp->info.pid, m.import.shm_handle, m.import.size, m.import.flags, &m.import.buf_id);
         if (rc) return rc;
         break;
     case QCEL_CMD_RELEASE:

@@ -149,7 +149,13 @@ static int walk_extents(struct qcel_server *s, struct qcel_sbuf *b)
     return 1;
 }
 
-int qcel_buf_import(struct qcel_server *s, int slot, uint64_t handle, uint64_t size, uint32_t flags, uint32_t *buf_id)
+/* Shared-memory handles are single-use and bound to the recipient (this server), but their values are small
+   consecutive integers, so anyone can guess another client's pending handle. The creator is therefore named
+   at map time: mmap_handle_pid() succeeds only if the handle was made by that pid, and a failed attempt does
+   not consume the handle. Naming the importing client's own pid means a client can only import objects it
+   created itself. Residual: a client that shares its shm descriptor with another process lets that other
+   process's handles be refused; create the handle in the process that sends the IMPORT. */
+int qcel_buf_import(struct qcel_server *s, int slot, int client_pid, uint64_t handle, uint64_t size, uint32_t flags, uint32_t *buf_id)
 {
     struct qcel_ctxrec *c;
     struct qcel_sbuf *b;
@@ -165,8 +171,8 @@ int qcel_buf_import(struct qcel_server *s, int slot, uint64_t handle, uint64_t s
     if (c->nbufs >= QCEL_CTX_MAX_BUFS) { rc = EMFILE; goto out; }
     if (size > s->mf.dma_window || s->imported_bytes > s->mf.dma_window - size) { rc = ENOSPC; goto out; }
 
-    va = mmap_handle(NULL, (size_t)size, PROT_READ | PROT_WRITE, MAP_SHARED, (shm_handle_t)handle, 0);
-    if (va == MAP_FAILED) { rc = errno ? errno : EINVAL; goto out; }
+    va = mmap_handle_pid(NULL, (size_t)size, PROT_READ | PROT_WRITE, MAP_SHARED, (shm_handle_t)handle, (pid_t)client_pid, 0);
+    if (va == MAP_FAILED) { rc = (errno == ESRCH || errno == EPERM || errno == EACCES) ? EPERM : (errno ? errno : EINVAL); goto out; }
     /* the device will write into these pages: keep them resident for as long as they are imported */
     if (mlock(va, (size_t)size) != 0) { rc = errno ? errno : EAGAIN; munmap(va, (size_t)size); goto out; }
 

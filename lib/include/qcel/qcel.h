@@ -1,3 +1,12 @@
+/*
+ * qcel client ABI, version 1.1 (FROZEN).
+ *
+ * Nothing in this file changes meaning from here on: structs only ever grow at the end (a new minor adds
+ * fields after the old ones and the server answers older, shorter structs), commands are never renumbered
+ * or reused, and field offsets are fixed. tests/host/test_abi_frozen.c pins every size, offset and command
+ * number to literal constants, and tests/target/m6_abi0.c runs a client built against the 1.0 layout.
+ * A change that breaks either is an ABI break and needs a new major version.
+ */
 #ifndef QCEL_QCEL_H
 #define QCEL_QCEL_H
 
@@ -218,6 +227,10 @@ typedef struct { unsigned char opaque[64]; } qcel_sigevent_host; /* stands in fo
 
 /* Client library (lib/libqcel.c). Every call returns 0 or an errno value. */
 int qcel_open(const char *path, int *fd);
+/* After the driver restarts: closes *fd and opens the device again, retrying while it comes back (bounded).
+   Contexts, buffers and queued jobs do not survive a restart: the caller re-imports its buffers and
+   resubmits what it had in flight. Returns 0 or the last error. */
+int qcel_reopen(int *fd, const char *path);
 int qcel_version(int fd, qcel_version_t *out);
 int qcel_caps(int fd, qcel_caps_t *out);
 /* Grants the shared-memory object shm_fd (size bytes) to the server. */
