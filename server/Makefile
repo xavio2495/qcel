@@ -3,7 +3,7 @@ QCC = qcc -Vgcc_ntox86_64
 CFLAGS = -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2
 ROOT = ..
 SRC = src/main.c src/log.c src/pci.c src/irq.c src/dma.c src/resmgr.c src/jobs.c src/plugin_simnpu.c src/devcore.c \
-      $(ROOT)/core/jobtab.c $(ROOT)/core/cost.c $(ROOT)/core/sched.c $(ROOT)/core/errmap.c $(ROOT)/core/validator.c \
+      $(ROOT)/core/jobtab.c $(ROOT)/core/queue.c $(ROOT)/core/cost.c $(ROOT)/core/sched.c $(ROOT)/core/errmap.c $(ROOT)/core/validator.c \
       $(ROOT)/confine/manifest.c
 
 BUILD ?= build

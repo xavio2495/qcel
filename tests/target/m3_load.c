@@ -60,10 +60,9 @@ int main(int argc, char **argv)
         chid = ChannelCreate(_NTO_CHF_PRIVATE);
         coid = ConnectAttach(0, 0, chid, _NTO_SIDE_CHANNEL, 0);
         SIGEV_PULSE_INIT(&ev, coid, SIGEV_PULSE_PRIO_INHERIT, PULSE_CODE, 0);
-        if (chid == -1 || coid == -1 || MsgRegisterEvent(&ev, fd) == -1 || (rc = qcel_set_event(fd, &ev))) {
-            printf("M3 load %s: FAIL event setup\n", tag);
-            return 1;
-        }
+        if (chid == -1 || coid == -1) { printf("M3 load %s: FAIL channel (%d)\n", tag, errno); return 1; }
+        if (MsgRegisterEvent(&ev, fd) == -1) { printf("M3 load %s: FAIL MsgRegisterEvent (%d)\n", tag, errno); return 1; }
+        if ((rc = qcel_set_event(fd, &ev))) { printf("M3 load %s: FAIL set_event rc %d\n", tag, rc); return 1; }
     }
 
     while (done + lost < jobs) {

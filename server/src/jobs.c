@@ -377,7 +377,7 @@ int qcel_ctx_set_event(struct qcel_server *s, int slot, rcvid_t rcvid, const str
 {
     struct qcel_ctxrec *c;
     int rc = 0;
-    if (ev->sigev_notify != SIGEV_PULSE) return EINVAL; /* only pulses are delivered */
+    if ((ev->sigev_notify & SIGEV_TYPE_MASK) != SIGEV_PULSE) return EINVAL; /* only pulses are delivered */
     pthread_mutex_lock(&s->lock);
     c = ctx_of(s, slot);
     if (!c || c->closing) rc = EBADF;

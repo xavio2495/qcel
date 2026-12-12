@@ -7,16 +7,12 @@
 
 struct ist { int irq, idx; qcel_irq_fn fn; void *arg; int prio; };
 
-/* Attaches in the thread that waits; the vector is unmasked only after the handler has run, so none are lost. */
+/* No I/O privilege is needed: attaching and waiting work without ThreadCtl(_NTO_TCTL_IO). Attaches in the thread that waits; the vector is unmasked only after the handler has run, so none are lost. */
 static void *ist_main(void *p)
 {
     struct ist s = *(struct ist *)p;
     int id;
     free(p);
-    if (ThreadCtl(_NTO_TCTL_IO, 0) == -1) {
-        qcel_log(SLOG2_ERROR, "irq: ThreadCtl(_NTO_TCTL_IO) failed (%d)", errno);
-        return NULL;
-    }
     id = InterruptAttachThread(s.irq, _NTO_INTR_FLAGS_TRK_MSK);
     if (id == -1) {
         qcel_log(SLOG2_ERROR, "irq: InterruptAttachThread(%d) failed (%d)", s.irq, errno);

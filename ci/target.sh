@@ -25,6 +25,12 @@ checks=(
   "k2-held-spawn-confinement|/proc/boot/k2_confine_edu"
   "m2-selftest-10000|/proc/boot/qcel-server --selftest 10000 | grep -q '^SELFTEST PASS'"
   "m2-devctl|/proc/boot/qcel-server & sleep 2; /proc/boot/m2_devctl; rc=\$?; slay -f qcel-server; exit \$rc"
+  "m3-example-client|/proc/boot/qcel-server & sleep 2; /proc/boot/m3_example; rc=\$?; slay -f qcel-server; exit \$rc"
+  "m3-negative-and-lifecycle|/proc/boot/qcel-server & sleep 2; /proc/boot/m3_misc; rc=\$?; slay -f qcel-server; exit \$rc"
+  "d2-no-lost-interrupt-10000-single|/proc/boot/qcel-server & sleep 2; /proc/boot/m3_load 10000 10 1 wait single; rc=\$?; slay -f qcel-server; exit \$rc"
+  "m3-two-clients-10000-each|/proc/boot/qcel-server & sleep 2; /proc/boot/m3_load 10000 10 8 wait one & p=\$!; /proc/boot/m3_load 10000 10 8 wait two; r1=\$?; wait \$p; r2=\$?; slay -f qcel-server; exit \$((r1|r2))"
+  "d5-pulse-exactly-once-10000|/proc/boot/qcel-server & sleep 2; /proc/boot/m3_load 10000 20 8 pulse pulse; rc=\$?; slay -f qcel-server; exit \$rc"
+  "m5-priority-10-vs-40-bound|/proc/boot/qcel-server & sleep 2; /proc/boot/m3_load 10000 10 8 wait low & p=\$!; /proc/boot/m3_load 10000 40 8 wait high; r1=\$?; wait \$p; r2=\$?; slay -f qcel-server; exit \$((r1|r2))"
 )
 cmds=()
 for c in "${checks[@]}"; do
@@ -33,7 +39,7 @@ for c in "${checks[@]}"; do
   cmds+=("( $cmd ) >/dev/null 2>&1; echo \"TARGET $name: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"")
 done
 
-out=$("$root/image/m0/session.sh" "${cmds[@]}" 2>&1)
+out=$("$root/image/m0/session.sh" --timeout 900 "${cmds[@]}" 2>&1)
 status=$?
 printf '%s\n' "$out" | grep -E '^TARGET '
 fails=$(printf '%s\n' "$out" | grep -c '^TARGET .*: FAIL')

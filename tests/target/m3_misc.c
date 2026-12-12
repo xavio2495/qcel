@@ -58,6 +58,7 @@ int main(void)
     char msg[96];
     uint64_t ids[24];
     unsigned canceled = 0, busy = 0;
+    int n_sub = 0, round, bad = 0;
 
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (qcel_open("/dev/qcel/0", &a) || qcel_open("/dev/qcel/0", &b)) { printf("M3 setup: FAIL open\n"); return 2; }
@@ -93,23 +94,39 @@ int main(void)
     report("out-of-range-refused", qcel_submit(a, &r) == ERANGE, "");
     report("bad-import-size", qcel_import(a, s1, 100, &ic) == EINVAL && qcel_import(a, s1, 1u << 30, &ic) == EINVAL, "");
 
-    /* cancel: flood with jobs, then cancel from the back; queued ones go, running ones say EBUSY */
-    for (i = 0; i < 24; i++) {
-        relu(&r, ia, ib, 256);
-        if (qcel_submit(a, &r) != 0) break;
-        ids[i] = r.job_id;
-    }
-    for (i--; i >= 0; i--) {
-        rc = qcel_cancel(a, ids[i]);
-        if (rc == 0) {
-            qcel_wait_t w;
-            canceled++;
-            if (qcel_wait(a, ids[i], &w) != ENOENT) canceled = 1000; /* a cancelled job must be gone */
-        } else if (rc == EBUSY) busy++;
+    /* cancel: flood with big jobs (256^3 GEMM), then cancel from the back; queued ones go, running ones say EBUSY */
+    {
+        uint32_t gi, gw, go;
+        int gs1 = shared(65536), gs2 = shared(65536), gs3 = shared(65536);
+        if (qcel_import(a, gs1, 65536, &gi) || qcel_import(a, gs2, 65536, &gw) || qcel_import(a, gs3, 65536, &go)) {
+            printf("M3 setup: FAIL import for cancel\n");
+            return 2;
+        }
+        for (round = 0; round < 50 && canceled == 0 && !bad; round++) { /* the device is fast: retry until a job is caught queued */
+        for (i = 0; i < 24; i++) {
+            memset(&r, 0, sizeof r);
+            r.op = QCEL_OP_GEMM_INT8;
+            r.in.buf_id = gi; r.in.len = 65536;
+            r.wt.buf_id = gw; r.wt.len = 65536;
+            r.out.buf_id = go; r.out.len = 65536;
+            r.dims[0] = r.dims[1] = r.dims[2] = 256;
+            if ((rc = qcel_submit(a, &r)) != 0) { printf("M3 cancel setup: submit rc %d at %d\n", rc, i); break; }
+            ids[i] = r.job_id;
+        }
+        n_sub = i;
+        for (i = n_sub - 1; i >= 0; i--) {
+            rc = qcel_cancel(a, ids[i]);
+            if (rc == 0) {
+                qcel_wait_t w;
+                canceled++;
+                if (qcel_wait(a, ids[i], &w) != ENOENT) bad = 1; /* a cancelled job must be gone */
+            } else if (rc == EBUSY) busy++;
+        }
+        for (i = 0; i < n_sub; i++) { qcel_wait_t w; (void)qcel_wait(a, ids[i], &w); } /* reap the survivors */
+        }
     }
     snprintf(msg, sizeof msg, "%u cancelled, %u already on the device", canceled, busy);
-    report("cancel", canceled > 0 && canceled < 1000, msg);
-    for (i = 0; i < 24; i++) { qcel_wait_t w; (void)qcel_wait(a, ids[i], &w); } /* reap survivors */
+    report("cancel", canceled > 0 && !bad, msg);
 
     /* a client that dies with jobs queued and buffers imported must not leak them */
     rc = 0;
