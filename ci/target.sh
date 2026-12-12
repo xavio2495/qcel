@@ -79,7 +79,9 @@ for c in "${checks[@]}"; do
   if [[ $name == xfail-* ]]; then
     cmds+=("( $cmd ) >/dev/null 2>&1; echo \"TARGET $name: \$( [ \$? -eq 0 ] && echo XPASS || echo XFAIL )\"")
   else
-    cmds+=("( $cmd ) >/dev/null 2>&1; echo \"TARGET $name: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"")
+    # Every check starts clean: no driver or daemon left over from an earlier check, /dev/qcel/0 free.
+  clean='slay -f qcel-server qcel-server-prod qcel-modes qcel-confine >/dev/null 2>&1; n=0; while [ -e /dev/qcel/0 ] && [ $n -lt 10 ]; do sleep 1; n=$((n+1)); done'
+  cmds+=("$clean; ( $cmd ) >/dev/null 2>&1; echo \"TARGET $name: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"")
   fi
 done
 
