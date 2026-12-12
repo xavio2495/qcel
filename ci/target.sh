@@ -8,8 +8,10 @@
 # Prints one "TARGET <check>: PASS|FAIL" line per check and exits 0 only if all pass.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-export QNX_VM_DIR=${QNX_VM_DIR:-$HOME/projects/qnx/vm/qcel-target}
-export QEMU_BIN=${QEMU_SIMNPU:-$HOME/projects/qnx/bin/qemu-system-x86_64-simnpu}
+. "$root/image/m0/env.sh"
+need_simnpu_qemu
+export QNX_VM_DIR=${QNX_VM_DIR:-$QCEL_VM_ROOT/qcel-target}
+export QEMU_BIN=$QEMU_SIMNPU
 export QEMU_EXTRA="-device simnpu,fault-inject=on"
 [ -x "$QEMU_BIN" ] || { echo "TARGET setup: FAIL no simnpu QEMU at $QEMU_BIN"; exit 2; }
 log=$(mktemp)

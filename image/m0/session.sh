@@ -4,7 +4,8 @@
 # Exit status is console.py's: 0 all commands passed, 1 a command failed, 2 harness error.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-vm=${QNX_VM_DIR:-$HOME/projects/qnx/vm/qcel-m0}
+. "$(cd "$(dirname "$0")" && pwd)/env.sh"
+vm=${QNX_VM_DIR:-$QCEL_VM_ROOT/qcel-m0}
 "$here/run.sh" --harness ${QEMU_EXTRA:-} &
 qpid=$!
 trap 'kill $qpid 2>/dev/null; wait $qpid 2>/dev/null' EXIT

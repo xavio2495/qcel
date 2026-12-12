@@ -5,7 +5,8 @@
 # Extra QEMU arguments after the mode are passed through. KVM is used when /dev/kvm is writable, else TCG.
 # QEMU_BIN selects another build, e.g. simnpu's: QEMU_BIN=.../simnpu/build/qemu-system-x86_64 run.sh -device simnpu
 set -euo pipefail
-vm=${QNX_VM_DIR:-$HOME/projects/qnx/vm/qcel-m0}
+. "$(cd "$(dirname "$0")" && pwd)/env.sh"
+vm=${QNX_VM_DIR:-$QCEL_VM_ROOT/qcel-m0}
 [ -f "$vm/output/ifs.bin" ] || { echo "no image in $vm; run build.sh first" >&2; exit 1; }
 if [ -w /dev/kvm ]; then accel=kvm machine=q35,kernel-irqchip=split   # KVM needs split irqchip for intremap
 else accel=tcg machine=q35; fi

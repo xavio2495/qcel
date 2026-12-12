@@ -8,17 +8,19 @@
 # The learned policy is regenerated every run and never committed (it is tool output about SDP processes).
 #   heavy <who> target-secure -- ci/target-secure.sh
 set -uo pipefail
-. "$HOME/projects/qnx/env.sh"
 root=$(cd "$(dirname "$0")/.." && pwd)
+. "$root/image/m0/env.sh"
+need_sdp
+need_simnpu_qemu
 work=$(mktemp -d)
 trap '[ -n "${KEEP_WORK:-}" ] && cp -r "$work" "$KEEP_WORK"; rm -rf "$work"' EXIT
-export QEMU_BIN=${QEMU_SIMNPU:-$HOME/projects/qnx/bin/qemu-system-x86_64-simnpu} QEMU_EXTRA="-device simnpu"
+export QEMU_BIN=$QEMU_SIMNPU QEMU_EXTRA="-device simnpu"
 ECAM=0xb0000000   # QEMU q35 MCFG base (read from the ACPI MCFG table)
 
 gcc -std=c99 -Wall -Wextra -Werror -O2 -o "$work/fragment" "$root/ci/secpol_fragment.c" "$root"/confine/*.c || exit 2
 
 echo "== learn (develop mode)"
-export QNX_VM_DIR=$HOME/projects/qnx/vm/qcel-secpol
+export QNX_VM_DIR=$QCEL_VM_ROOT/qcel-secpol
 "$root/image/m0/build.sh" --secpol=develop >"$work/b1.log" 2>&1 || { echo "SECURE build-develop: FAIL"; tail "$work/b1.log"; exit 2; }
 # In secure mode only what was observed while learning is allowed (the image also denies executing
 # anything unobserved), so the learn boot runs exactly the commands the enforce boot will run.
@@ -56,7 +58,7 @@ secpolcompile -o "$work/p.bin" "$work/policy.txt" || { echo "SECURE compose: FAI
 echo "facts: BAR0 $bar+$len, irqs ${irqs[*]}, slot $bus:$dev"
 
 echo "== enforce (secure mode)"
-export QNX_VM_DIR=$HOME/projects/qnx/vm/qcel-secure
+export QNX_VM_DIR=$QCEL_VM_ROOT/qcel-secure
 "$root/image/m0/build.sh" --secpol=secure --policy="$work/policy.txt" >"$work/b2.log" 2>&1 || { echo "SECURE build-secure: FAIL"; tail "$work/b2.log"; exit 2; }
 foreign_bar=0xfea00000          # edu's BAR0 in this machine
 foreign_irq=$(( ${irqs[0]} - 1 ))

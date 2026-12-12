@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Builds the M0 guest: QNX 8.0 x86_64 for QEMU q35 (AHCI disk) with smmuman started from the IFS.
-# Output goes to $QNX_VM_DIR (default ~/projects/qnx/vm/qcel-m0), never into the repo.
+# Output goes to $QNX_VM_DIR (default $QCEL_VM_ROOT/qcel-m0, see env.sh), never into the tracked tree.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-. "$HOME/projects/qnx/env.sh"
-vm=${QNX_VM_DIR:-$HOME/projects/qnx/vm/qcel-m0}
+. "$here/env.sh"
+need_sdp
+vm=${QNX_VM_DIR:-$QCEL_VM_ROOT/qcel-m0}
 tool=$QNX_HOST/../../common/mkqnximage
 mkdir -p "$vm/local/snippets"
 cp "$here"/snippets/* "$vm/local/snippets/"

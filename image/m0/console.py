@@ -63,7 +63,9 @@ class Console:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--vm", default=os.environ.get("QNX_VM_DIR", os.path.expanduser("~/projects/qnx/vm/qcel-m0")))
+    here = os.path.dirname(os.path.abspath(__file__))
+    vm_root = os.environ.get("QCEL_VM_ROOT", os.path.join(here, "..", "..", "build", "vm"))
+    ap.add_argument("--vm", default=os.environ.get("QNX_VM_DIR", os.path.join(vm_root, "qcel-m0")))
     ap.add_argument("--boot-timeout", type=float, default=300)
     ap.add_argument("--timeout", type=float, default=120)
     ap.add_argument("cmds", nargs="+")
