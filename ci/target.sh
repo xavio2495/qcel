@@ -38,6 +38,14 @@ checks=(
   "xfail-m6-rogue-dma-contained-needs-m4|/proc/boot/qcel-server & sleep 2; /proc/boot/rogue-client dma; rc=\$?; slay -f qcel-server; exit \$rc"
   "m6-prio-client-counts|/proc/boot/qcel-server & sleep 2; /proc/boot/prio-client 10 5000 8 & p=\$!; /proc/boot/prio-client 40 5000 8; r1=\$?; wait \$p; r2=\$?; slay -f qcel-server; exit \$((r1|r2))"
   "m5-priority-10-vs-40-bound|/proc/boot/qcel-server & sleep 2; /proc/boot/m3_load 10000 10 8 wait low & p=\$!; /proc/boot/m3_load 10000 40 8 wait high; r1=\$?; wait \$p; r2=\$?; slay -f qcel-server; exit \$((r1|r2))"
+  "x2-msi-vectors-stable|/proc/boot/x2_msi_stability detach"
+  "x2-ranges-single-call|/proc/boot/x2_ranges"
+  "x2-confined-probe|/proc/boot/qcel-confine /proc/boot/x2_edu.manifest -- /proc/boot/x2_confine_launch probe"
+  "x2-exit-status|/proc/boot/qcel-confine /proc/boot/x2_edu.manifest -- /proc/boot/x2_confine_launch exit 7; [ \$? -eq 7 ]"
+  "x2-sigterm-forwarded|/proc/boot/qcel-confine /proc/boot/x2_edu.manifest -- /proc/boot/x2_confine_launch wait & l=\$!; sleep 2; kill -TERM \$l; wait \$l; [ \$? -eq 143 ]"
+  "x2-refuses-bad-manifest|/proc/boot/qcel-confine /proc/boot/none.manifest -- /proc/boot/x2_confine_launch exit 0; [ \$? -eq 125 ]"
+  "x2-confined-server-selftest|/proc/boot/qcel-confine /proc/boot/x2_simnpu.manifest -- /proc/boot/qcel-server --manifest /proc/boot/x2_simnpu.manifest --selftest 10000 | grep -q '^SELFTEST PASS'"
+  "x2-confined-server-devctl|/proc/boot/qcel-confine /proc/boot/x2_simnpu.manifest -- /proc/boot/qcel-server --manifest /proc/boot/x2_simnpu.manifest & sleep 3; /proc/boot/m2_devctl; rc=\$?; slay -f qcel-server; exit \$rc"
 )
 cmds=()
 for c in "${checks[@]}"; do

@@ -3,8 +3,17 @@ CFLAGS = -std=c99 -Wall -Wextra -Werror -O2
 CORE = $(wildcard core/*.c confine/*.c) server/src/devcore.c server/src/plugin_null.c
 TESTS = $(patsubst tests/host/%.c,build/%,$(wildcard tests/host/test_*.c))
 
-test: $(TESTS)
+test: $(TESTS) cli-test
 	@for t in $(TESTS); do $$t || exit 1; done
+
+# The host-side secpol generator must reproduce the golden fragment from a facts file.
+cli-test: build/qcel-confine-host
+	@build/qcel-confine-host --secpol tests/host/golden/edu.manifest --facts tests/host/golden/facts_edu.txt | diff - tests/host/golden/secpol_edu.txt
+	@echo "cli: ok (--secpol matches golden)"
+
+build/qcel-confine-host: confine/qnx/main.c $(wildcard confine/*.c confine/*.h)
+	@mkdir -p build
+	$(CC) $(CFLAGS) -D_POSIX_C_SOURCE=200809L -o $@ confine/qnx/main.c $(wildcard confine/*.c)
 
 build/%: tests/host/%.c $(CORE) $(wildcard core/*.h confine/*.h server/src/plugin.h)
 	@mkdir -p build
@@ -33,4 +42,4 @@ cppcheck:
 clean:
 	rm -rf build
 
-.PHONY: fuzz-smoke sanitize test cppcheck clean
+.PHONY: cli-test fuzz-smoke sanitize test cppcheck clean
