@@ -7,9 +7,15 @@ test: $(TESTS) cli-test
 	@for t in $(TESTS); do $$t || exit 1; done
 
 # The host-side secpol generator must reproduce the golden fragment from a facts file.
-cli-test: build/qcel-confine-host
+build/qcel-tune: tools/qcel-tune.c core/tuner.c core/modes_core.c core/sched.c core/validator.c core/cost.c modes/modefile.c tests/target/qnum.h $(wildcard core/*.h modes/*.h)
+	@mkdir -p build
+	$(CC) $(CFLAGS) -D_POSIX_C_SOURCE=200809L -o $@ tools/qcel-tune.c core/tuner.c core/modes_core.c core/sched.c core/validator.c core/cost.c modes/modefile.c
+
+cli-test: build/qcel-confine-host build/qcel-tune
 	@build/qcel-confine-host --secpol tests/host/golden/edu.manifest --facts tests/host/golden/facts_edu.txt | diff - tests/host/golden/secpol_edu.txt
 	@echo "cli: ok (--secpol matches golden)"
+	@build/qcel-tune --sim --mode lab --pref cool --contract ctl:ctl_t:50:10000:10000:2000 --clk 1,2,4 --depth 1,4 --max 500000,2000000 --batch-ns 0,5000000 2>build/tune.err | tee build/tune.out | grep -q 'profile."ctl_t"."lab"' && grep -q ' 0 deadline misses' build/tune.err && grep -q 'nothing has been applied' build/tune.err && ! build/qcel-tune --sim --mode lab --clk 0 >/dev/null 2>&1 && ! build/qcel-tune --sim --mode lab --contract ctl:t:50:10000:20000:2000 --clk 1 --depth 1 --max 1 --batch-ns 0 >/dev/null 2>&1
+	@echo "tune-cli: ok (proposal is canonical profile text, zero misses, bad arguments refused)"
 
 build/qcel-confine-host: confine/qnx/main.c $(wildcard confine/*.c confine/*.h)
 	@mkdir -p build
