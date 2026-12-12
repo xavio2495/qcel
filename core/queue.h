@@ -5,7 +5,8 @@
 
 #define QCEL_PRIO_LEVELS 256
 
-/* Caller-owned node; embed it in the job. Not copyable while queued. */
+/* Caller-owned node; embed it in the job. Zero-initialise before the first
+   push (push trusts `queued`). Not copyable while queued. */
 typedef struct qcel_qnode {
     struct qcel_qnode *prev, *next;
     uint8_t prio;
@@ -24,7 +25,7 @@ void qcel_queue_init(qcel_queue *q);
 int qcel_queue_push(qcel_queue *q, qcel_qnode *n, uint8_t prio);
 /* Removes the oldest node of the highest non-empty priority; NULL if empty. */
 qcel_qnode *qcel_queue_pop(qcel_queue *q);
-/* Removes a queued node. Returns 0, or -1 if it is not queued here. */
+/* Removes a queued node. Returns 0, or -1 if it is not queued. The node must belong to this queue if queued. */
 int qcel_queue_cancel(qcel_queue *q, qcel_qnode *n);
 
 #endif
