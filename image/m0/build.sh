@@ -53,7 +53,7 @@ echo "[perms=0755] qcel-confine=$vm/bin/qcel-confine" >> "$vm/local/snippets/ifs
 # The qcel-modes daemon and its on-target check script
 qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 \
     -o "$vm/bin/qcel-modes" "$repo/modes/qnx/daemon.c" "$repo/modes/qnx/knobs.c" "$repo/modes/ctl.c" "$repo/modes/modefile.c" \
-    "$repo/modes/serial.c" "$repo/server/src/log.c" -lslog2 -lsecpol
+    "$repo/modes/qnx/server_if.c" "$repo/modes/serial.c" "$repo/server/src/log.c" -lslog2 -lsecpol
 echo "[perms=0755] qcel-modes=$vm/bin/qcel-modes" >> "$vm/local/snippets/ifs_files.custom.tests"
 echo "[perms=0755] g_modes.sh=$repo/tests/target/g_modes.sh" >> "$vm/local/snippets/ifs_files.custom.tests"
 echo "[perms=0644] g_modes.toml=$repo/tests/target/g_modes.toml" >> "$vm/local/snippets/ifs_files.custom.tests"

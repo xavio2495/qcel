@@ -30,6 +30,7 @@
 #include "../ctl.h"
 #include "../serial.h"
 #include "knobs.h"
+#include "server_if.h"
 #include "../../server/src/hw.h"
 
 #define MSG_MAX 1024
@@ -53,7 +54,8 @@ static struct {
     int fake;                   /* a built-in stand-in for the server's knob interface */
     char serial[64];
     char operator_type[QCEL_MD_TYPE_LEN];
-} cfg = { 0, 100, 0, "", "" };
+    char server[64];            /* the real server's device node; empty: use the built-in stand-in or nothing */
+} cfg = { 0, 100, 0, "", "", "" };
 
 /* ---- the server seam: a stand-in until the server's knob interface is wired in ---- */
 static struct {
@@ -106,12 +108,34 @@ static void op_log(void *ctx, int level, const char *msg)
     qcel_log(level == QCEL_LOG_ERROR ? SLOG2_ERROR : level == QCEL_LOG_WARN ? SLOG2_WARNING : SLOG2_INFO, "%s", msg);
 }
 
+/* The server applies per-client overrides itself: it is given the current mode's profiles every time the mode changes.
+   dma_pool is stored there but has nothing to apply to yet, so it is reported as not applied. */
+static char prof_note[160];
+
+static void push_profiles(void)
+{
+    int n;
+    if (!cfg.server[0]) { snprintf(prof_note, sizeof prof_note, "profiles: not pushed (no server connection)"); return; }
+    n = srv_push_profiles(&mf, mf.mode[ctl.cur].name);
+    if (n < 0) {
+        snprintf(prof_note, sizeof prof_note, "profiles: not applied (%s)", strerror(-n));
+        qcel_log(SLOG2_WARNING, "pushing the profiles of mode %s failed: %s", mf.mode[ctl.cur].name, strerror(-n));
+    } else {
+        unsigned i, pool = 0;
+        for (i = 0; i < mf.n_profiles; i++)
+            if (!strcmp(mf.profile[i].mode, mf.mode[ctl.cur].name) && mf.profile[i].has_dma_pool) pool++;
+        snprintf(prof_note, sizeof prof_note, "profiles: applied (%d for this mode)%s", n,
+                 pool ? "; dma_pool not applied (stored, no consumer yet)" : "");
+    }
+}
+
 /* Whatever changed the mode in force, the knobs follow. Lock held. */
 static void after_input(void)
 {
     if (ctl.seq != seen_seq) {
         seen_seq = ctl.seq;
         qcel_knobs_apply(&mf.mode[ctl.cur], &krep);
+        push_profiles();
     }
 }
 
@@ -141,7 +165,10 @@ static int render_status(char *buf, size_t cap)
     char acc[200];
 
     if (n < 0) return -1;
-    if (cfg.fake)
+    if (cfg.server[0]) {
+        if (srv_config_line(acc, sizeof acc - 2) != 0) snprintf(acc, sizeof acc, "accel: not applied (the server did not answer)");
+        strcat(acc, "\n");
+    } else if (cfg.fake)
         snprintf(acc, sizeof acc, "accel: applied (clk_div=%u queue_depth=%u max_job_cycles=%llu batch_window=%llu) steps=%u\n",
                  fk.last.clk_div, fk.last.queue_depth, (unsigned long long)fk.last.max_job_cycles,
                  (unsigned long long)fk.last.batch_window, fk.steps);
@@ -153,6 +180,13 @@ static int render_status(char *buf, size_t cap)
     m = qcel_knobs_render(&krep, buf + n, cap - (size_t)n);
     if (m < 0) return -1;
     n += m;
+    if (cfg.server[0]) {
+        char f[200];
+        snprintf(f, sizeof f, "%s\n", prof_note);
+        if ((size_t)n + strlen(f) + 1 > cap) return -1;
+        memcpy(buf + n, f, strlen(f) + 1);
+        n += (int)strlen(f);
+    }
     if (cfg.fake) {
         char f[120];
         snprintf(f, sizeof f, "fake-server: shed=%u at_risk=%u\n", fk.shed_total, fk.risks);
@@ -355,6 +389,20 @@ static int io_write(resmgr_context_t *ctp, io_write_t *msg, void *vocb)
     return _RESMGR_NPARTS(0);
 }
 
+/* The server's THERMAL pulse: the device crossed a threshold. Read the state, not the pulse. */
+static int on_thermal_pulse(message_context_t *ctp, int code, unsigned flags, void *handle)
+{
+    int hot = 0;
+    uint32_t temp = 0;
+    (void)ctp; (void)code; (void)flags; (void)handle;
+    if (srv_thermal(&hot, &temp) != 0) return 0;
+    pthread_mutex_lock(&lk);
+    qcel_ctl_thermal_flag(&ctl, hot, tick);
+    after_input();
+    pthread_mutex_unlock(&lk);
+    return 0;
+}
+
 /* ---- threads: the clock and the serial line ---- */
 
 static void *timer_thread(void *arg)
@@ -457,11 +505,12 @@ int main(int argc, char **argv)
         if (!strcmp(argv[i], "--modes") && i + 1 < (unsigned)argc) file = argv[++i];
         else if (!strcmp(argv[i], "--manual-ticks")) cfg.manual = 1;
         else if (!strcmp(argv[i], "--fake-server")) cfg.fake = 1;
+        else if (!strcmp(argv[i], "--server") && i + 1 < (unsigned)argc) snprintf(cfg.server, sizeof cfg.server, "%s", argv[++i]);
         else if (!strcmp(argv[i], "--tick-ms") && i + 1 < (unsigned)argc) cfg.tick_ms = (unsigned)strtoul(argv[++i], NULL, 10);
         else if (!strcmp(argv[i], "--serial") && i + 1 < (unsigned)argc) snprintf(cfg.serial, sizeof cfg.serial, "%s", argv[++i]);
         else if (!strcmp(argv[i], "--operator-type") && i + 1 < (unsigned)argc) snprintf(cfg.operator_type, sizeof cfg.operator_type, "%s", argv[++i]);
         else {
-            fprintf(stderr, "usage: qcel-modes [--modes file] [--manual-ticks] [--tick-ms N] [--serial dev] [--operator-type T] [--fake-server]\n");
+            fprintf(stderr, "usage: qcel-modes [--modes file] [--server /dev/qcel/0 | --fake-server] [--manual-ticks] [--tick-ms N] [--serial dev] [--operator-type T]\n");
             return 2;
         }
     }
@@ -472,11 +521,18 @@ int main(int argc, char **argv)
     if (file && (rc = slurp(file, text, QCEL_MD_MAX_FILE, &len)) != 0) { fprintf(stderr, "qcel-modes: %s: %s\n", file, strerror(rc)); return 2; }
     rc = qcel_modes_load(file ? text : NULL, file ? len : 0, &mf, &line);
     if (rc) { fprintf(stderr, "qcel-modes: %s: mode file error %d at line %u\n", file ? file : "(built-in)", rc, line); return 2; }
+    if (cfg.server[0] && cfg.fake) { fprintf(stderr, "qcel-modes: --server and --fake-server exclude each other\n"); return 2; }
+    if (cfg.server[0]) {
+        rc = srv_open(cfg.server);
+        if (rc) { fprintf(stderr, "qcel-modes: cannot open %s: %s\n", cfg.server, strerror(rc)); return 1; }
+        ops.admit = srv_admit; ops.apply = srv_apply; ops.shed = srv_shed; ops.at_risk = srv_at_risk;
+    }
     qcel_ser_init(&ser);
     rc = qcel_ctl_init(&ctl, &mf, &ops, 0);
     if (rc) { fprintf(stderr, "qcel-modes: cannot start: %d\n", rc); return 1; }
     seen_seq = ctl.seq;
     qcel_knobs_apply(&mf.mode[ctl.cur], &krep);
+    push_profiles();
 
     dpp = dispatch_create();
     if (!dpp) { fprintf(stderr, "qcel-modes: dispatch_create: %s\n", strerror(errno)); return 1; }
@@ -497,6 +553,20 @@ int main(int argc, char **argv)
         if (seen) continue;
         snprintf(path, sizeof path, "/dev/qcel/profiles/%s", mf.profile[i].type);
         if (attach(dpp, &ra, &cf, &io, path, N_PROFILE_TYPE, 0444, mf.profile[i].type)) return 1;
+    }
+    if (cfg.server[0]) {                                        /* the device's THERMAL interrupt, as a pulse on our own channel */
+        struct sigevent ev;
+        int code = pulse_attach(dpp, MSG_FLAG_ALLOC_PULSE, 0, on_thermal_pulse, NULL);
+        int coid = message_connect(dpp, MSG_FLAG_SIDE_CHANNEL);
+        if (code == -1 || coid == -1) { qcel_log(SLOG2_ERROR, "cannot set up the thermal pulse: %s", strerror(errno)); return 1; }
+        SIGEV_PULSE_INIT(&ev, coid, SIGEV_PULSE_PRIO_INHERIT, code, 0);
+        rc = srv_subscribe_thermal(&ev);
+        if (rc) qcel_log(SLOG2_WARNING, "no thermal input from the server (%s)", strerror(rc));
+        else {
+            int hot = 0;
+            uint32_t temp = 0;
+            if (srv_thermal(&hot, &temp) == 0) { qcel_ctl_thermal_flag(&ctl, hot, tick); after_input(); }
+        }
     }
     signal(SIGPIPE, SIG_IGN);
     if (!cfg.manual && pthread_create(&th, NULL, timer_thread, NULL) == 0) pthread_detach(th);
