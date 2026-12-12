@@ -18,6 +18,9 @@ typedef struct {
 } qcel_task;
 
 #define QCEL_RTA_MAX_TASKS 64
+/* Work counter: fixed-point iterations run so far (each is one pass over the task set). Per search it is
+   bounded by 256, and a search that has not converged by then is reported as unschedulable. */
+extern uint64_t qcel_rta_iterations;
 
 /* Non-preemptive fixed-priority response time of task i:
    R = C_i + B_i + sum over higher-priority j of ceil(R / T_j) * C_j,

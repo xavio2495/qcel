@@ -140,7 +140,27 @@ int qcel_plan_transition(const qcel_env *env, const qcel_contract *c, unsigned n
 
 /* ---- reference simulator ---- */
 
-#define SIM_MAX_JOBS 20000u
+uint64_t qcel_refsim_events;
+#define SIM_MAX_JOBS QCEL_SIM_MAX_JOBS
+
+static uint64_t gcd64(uint64_t a, uint64_t b) { while (b) { uint64_t t = a % b; a = b; b = t; } return a; }
+
+int qcel_hyperperiod_ns(const qcel_contract *c, unsigned n, uint64_t cap_ns, uint64_t *out)
+{
+    uint64_t h = 1;
+    unsigned i;
+    if ((n && !c) || !out || n > QCEL_MAX_CONTRACTS) return QCEL_E_INVAL;
+    for (i = 0; i < n; i++) {
+        uint64_t g, step;
+        if (c[i].period_ns == 0) return QCEL_E_INVAL;
+        g = gcd64(h, c[i].period_ns);
+        step = c[i].period_ns / g;
+        if (h > UINT64_MAX / step || h * step > cap_ns) return QCEL_E_2BIG;
+        h *= step;
+    }
+    *out = h;
+    return QCEL_OK;
+}
 
 struct sj { uint64_t eligible, release, cost; int who; uint32_t prio; };
 
@@ -155,6 +175,9 @@ int qcel_refsim(const qcel_env *env, const qcel_contract *c, unsigned n, const q
     unsigned fcount = 0, pcount = 0, i, total = 0;
     int misses = 0;
     int dev_running = 0;
+    uint64_t events = 0;
+
+    qcel_refsim_events = 0;
 
     if (!env_ok(env) || !cfg_ok(env, cfg) || (n && !c) || n > QCEL_MAX_CONTRACTS) return QCEL_E_INVAL;
     blocker_cost = qcel_cycles_to_ns(cfg->max_job_cycles, cfg->clk_div, env->f_hz);
@@ -171,6 +194,7 @@ int qcel_refsim(const qcel_env *env, const qcel_contract *c, unsigned n, const q
     for (;;) {
         uint64_t t_next = UINT64_MAX;
         int progressed;
+        if (++events > QCEL_SIM_MAX_EVENTS) { qcel_refsim_events = events; return QCEL_E_2BIG; }
         /* releases up to now */
         for (i = 0; i < n; i++)
             while (next_rel[i] <= t && next_rel[i] <= horizon_ns) {
@@ -234,5 +258,6 @@ int qcel_refsim(const qcel_env *env, const qcel_contract *c, unsigned n, const q
             if (fcount) busy_until += fifo[0].cost; else dev_running = 0;
         }
     }
+    qcel_refsim_events = events;
     return misses;
 }

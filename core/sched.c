@@ -1,6 +1,8 @@
 #include "sched.h"
 #include <stddef.h>
 
+uint64_t qcel_rta_iterations; /* total fixed-point iterations run; for tests and diagnosis */
+
 #define RTA_MAX_ITER 256u /* converging sets need a handful; this only bounds hostile input */
 
 int qcel_blocking_term(uint64_t max_job_cycles, uint64_t ring_overhead_cycles,
@@ -31,6 +33,7 @@ int qcel_response_time_b(const qcel_task *ts, unsigned n, unsigned i, uint64_t b
 
     r = base;
     for (it = 0; it < RTA_MAX_ITER; it++) {
+        qcel_rta_iterations++;
         next = base;
         for (j = 0; j < n; j++) {
             uint64_t q, term;

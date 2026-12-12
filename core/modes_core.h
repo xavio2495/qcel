@@ -53,6 +53,14 @@ uint64_t qcel_cfg_blocking_ns(const qcel_env *env, const qcel_cfg *cfg);
    given, says why and names the contract. */
 int qcel_admit_check(const qcel_env *env, const qcel_contract *c, unsigned n, const qcel_cfg *cfg, qcel_admit_why *w);
 
+/* Work counters for the simulator, for tests and diagnosis. */
+extern uint64_t qcel_refsim_events;     /* events run by the last qcel_refsim call */
+#define QCEL_SIM_MAX_EVENTS 250000u     /* a run that needs more is refused (QCEL_E_2BIG), never cut short */
+#define QCEL_SIM_MAX_JOBS 20000u        /* contract jobs per run */
+
+/* Least common multiple of the contract periods, overflow-checked and capped: QCEL_E_2BIG if it exceeds cap_ns. */
+int qcel_hyperperiod_ns(const qcel_contract *c, unsigned n, uint64_t cap_ns, uint64_t *out);
+
 #define QCEL_MAX_STEPS 8
 
 /* Plan a -> b as single-knob steps in the safe order: shrink max_job_cycles; speed the clock; shrink queue depth

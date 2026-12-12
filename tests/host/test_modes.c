@@ -55,7 +55,7 @@ static uint64_t hyper(const qcel_contract *c, unsigned n)
 /* The reference simulator must not see a miss anywhere in a configuration the check accepted. */
 static int sim_clean(const qcel_env *e, const qcel_contract *c, unsigned n, const qcel_cfg *cfg)
 {
-    uint64_t ph[QCEL_MAX_CONTRACTS], h = hyper(c, n);
+    uint64_t ph[QCEL_MAX_CONTRACTS] = { 0 }, h = hyper(c, n);
     unsigned i, trial;
     for (trial = 0; trial < 6; trial++) {
         for (i = 0; i < n; i++) ph[i] = trial == 0 ? 0 : (rnd() % (c[i].period_ns + 1));
@@ -82,9 +82,9 @@ int main(void)
         bad = ok; bad.clk_div = 0;
         CHECK(qcel_admit_check(&e, &c, 1, &bad, &w) == QCEL_E_INVAL);
         CHECK(qcel_admit_check(NULL, &c, 1, &ok, &w) == QCEL_E_INVAL);
-        CHECK(qcel_cycles_to_ns(1000, 2, 1000000000ull) == 2000);
-        CHECK(qcel_cycles_to_ns(UINT64_MAX, 8, 1000000000ull) == UINT64_MAX);
-        CHECK(qcel_cycles_to_ns(1, 1, 3) == 333333334ull); /* rounds up */
+        CHECK(qcel_cycles_to_ns(1000, 2, 1000000000ull) == 2000); /* T4-ok: model-time arithmetic, no clock */
+        CHECK(qcel_cycles_to_ns(UINT64_MAX, 8, 1000000000ull) == UINT64_MAX); /* T4-ok: model-time arithmetic, no clock */
+        CHECK(qcel_cycles_to_ns(1, 1, 3) == 333333334ull); /* rounds up */ /* T4-ok: model-time arithmetic, no clock */
     }
 
     for (round = 0; round < 20000; round++) {

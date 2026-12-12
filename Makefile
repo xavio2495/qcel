@@ -26,17 +26,19 @@ sanitize:
 
 # libFuzzer smoke: fixed run count, clang only
 FUZZ_RUNS ?= 200000
+# the modes target runs the reference simulator, whose worst bounded run is far costlier than a parser call
+FUZZ_RUNS_modes ?= 30000
 FUZZ = $(patsubst tests/fuzz/fuzz_%.c,fuzz-run-%,$(wildcard tests/fuzz/fuzz_*.c))
 fuzz-smoke: $(FUZZ)
 
 # longer runs for the nightly gate: 1M iterations each
 fuzz-long:
-	$(MAKE) fuzz-smoke FUZZ_RUNS=1000000
+	$(MAKE) fuzz-smoke FUZZ_RUNS=1000000 FUZZ_RUNS_modes=150000
 
 fuzz-run-%: tests/fuzz/fuzz_%.c $(CORE)
 	@mkdir -p build/corpus_$*
 	clang -std=c99 -g -O1 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all -o build/fuzz_$* $< $(CORE)
-	@build/fuzz_$* -runs=$(FUZZ_RUNS) -seed=1 -dict=tests/fuzz/fuzz.dict build/corpus_$* $(wildcard tests/fuzz/corpus/fuzz_$*) > build/fuzz_$*.log 2>&1 \
+	@build/fuzz_$* -runs=$(or $(FUZZ_RUNS_$*),$(FUZZ_RUNS)) -seed=1 -timeout=2 -dict=tests/fuzz/fuzz.dict build/corpus_$* $(wildcard tests/fuzz/corpus/fuzz_$*) > build/fuzz_$*.log 2>&1 \
 	  || { tail -30 build/fuzz_$*.log; exit 1; }
 	@echo "$*: $$(grep 'cov:' build/fuzz_$*.log | tail -1)"
 
