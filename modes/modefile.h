@@ -80,11 +80,33 @@ typedef struct {
     char variant[QCEL_MD_NAME_LEN];
 } qcel_md_profile;
 
+#define QCEL_MD_MAX_MACHINE 8
+#define QCEL_MD_TICKS_MAX 1000000u
+
+/* Which input demands which mode, and how fast modes may change. Times are in ticks, the daemon's own
+   event counter, so the policy can be exercised without a clock. */
+typedef struct {
+    uint8_t has_thermal;
+    uint32_t thermal_enter, thermal_exit;      /* milli-degrees C; enter > exit gives the hysteresis */
+    char thermal_mode[QCEL_MD_NAME_LEN];
+    char battery_mode[QCEL_MD_NAME_LEN];       /* demanded while on battery; empty: power does not demand */
+    struct { char state[QCEL_MD_NAME_LEN]; char mode[QCEL_MD_NAME_LEN]; } machine[QCEL_MD_MAX_MACHINE];
+    uint8_t n_machine;
+    char default_mode[QCEL_MD_NAME_LEN];       /* before any request; empty: balanced */
+    uint8_t has_dwell, has_rate;
+    uint32_t dwell;                            /* minimum ticks a mode stays before a non-forced change */
+    uint32_t rate_max, rate_window;            /* at most rate_max switches per rate_window ticks */
+    uint8_t has_operator_uid;
+    uint32_t operator_uid;                     /* only this uid may write /dev/qcel/mode */
+} qcel_md_policy;
+
 typedef struct {
     qcel_mode mode[QCEL_MD_MAX_MODES];
     unsigned n_modes;
     qcel_md_profile profile[QCEL_MD_MAX_PROFILES];
     unsigned n_profiles;
+    qcel_md_policy policy;
+    uint8_t has_policy;
 } qcel_modefile;
 
 /* Parses one text on its own. On error *out is zeroed and *err_line (if non-NULL) is the offending line
@@ -99,6 +121,9 @@ int qcel_modes_defaults(qcel_modefile *out);
 int qcel_modes_load(const char *user, size_t len, qcel_modefile *out, unsigned *err_line);
 
 const qcel_mode *qcel_modes_find(const qcel_modefile *m, const char *name);
+/* The name rules the parser applies: a mode name, and a lower-case token (machine states, variants). */
+int qcel_modes_name_ok(const char *s);
+int qcel_modes_token_ok(const char *s);
 
 /* Canonical text for the user part (non-built-in modes and all profiles) that qcel_modes_parse accepts and
    that parses back to the same values. Returns the length written (without the NUL) or -1 if cap is too small. */

@@ -165,6 +165,23 @@ static void bad(void)
         { "[[mode.a]]\n", QCEL_MD_E_SYNTAX, 1 },
         { "\x01[mode.a]\n", QCEL_MD_E_CHAR, 1 },
         { "# \xc3\xa9\n", QCEL_MD_E_CHAR, 1 },
+        { "[policy]\n[policy]\n", QCEL_MD_E_DUP, 2 },
+        { "[policy]\nthermal.enter = 70000\n", QCEL_MD_E_MISSING, 1 },
+        { "[policy]\nthermal.enter = 60000\nthermal.exit = 60000\nthermal.mode = \"quiet\"\n", QCEL_MD_E_VALUE, 1 },
+        { "[policy]\nthermal.enter = 70000\nthermal.exit = 80000\nthermal.mode = \"quiet\"\n", QCEL_MD_E_VALUE, 1 },
+        { "[policy]\nthermal.enter = 200001\n", QCEL_MD_E_VALUE, 2 },
+        { "[policy]\nthermal.enter = 70000\nthermal.exit = 60000\nthermal.mode = \"nomode\"\n", QCEL_MD_E_REF, 1 },
+        { "[policy]\npower.battery = \"nomode\"\n", QCEL_MD_E_REF, 1 },
+        { "[policy]\ndefault = \"Quiet\"\n", QCEL_MD_E_NAME, 2 },
+        { "[policy]\ndwell = 1000001\n", QCEL_MD_E_VALUE, 2 },
+        { "[policy]\nrate.max = 0\nrate.window = 5\n", QCEL_MD_E_VALUE, 2 },
+        { "[policy]\nrate.max = 3\n", QCEL_MD_E_MISSING, 1 },
+        { "[policy]\nrate.window = 3\n", QCEL_MD_E_MISSING, 1 },
+        { "[policy]\noperator.uid = 4294967296\n", QCEL_MD_E_VALUE, 2 },
+        { "[policy]\nmachine.\"Bad State\" = \"quiet\"\n", QCEL_MD_E_NAME, 2 },
+        { "[policy]\nspeed = 1\n", QCEL_MD_E_KEY, 2 },
+        { "[policy]\naccel.clk_div = 1\n", QCEL_MD_E_KEY, 2 },
+        { "[policy]\ndwell = 1\ndwell = 2\n", QCEL_MD_E_DUP, 3 },
     };
     unsigned i, line;
     char full[1024];
@@ -203,6 +220,37 @@ static void bad(void)
     CHECK(qcel_modes_parse("[mode.a]\n\0x", 11, &mf, &line) == QCEL_MD_E_NUL && line == 2);
     CHECK(qcel_modes_parse(NULL, 4, &mf, &line) == QCEL_MD_E_ARG && qcel_modes_parse("", 0, NULL, &line) == QCEL_MD_E_ARG);
     (void)full;
+}
+
+static const char *good_policy =
+    "[policy]\n"
+    "thermal.enter = 70_000\nthermal.exit = 60000\nthermal.mode = \"quiet\"\n"
+    "power.battery = \"quiet\"\ndefault = \"balanced\"\ndwell = 3\nrate.max = 4\nrate.window = 100\noperator.uid = 1000\n"
+    "machine.carrying = \"deadline-first\"\nmachine.\"idle\" = \"balanced\"\n";
+
+static void policy(void)
+{
+    qcel_modefile d;
+    unsigned line = 0;
+    char buf[QCEL_MD_MAX_FILE];
+    int n;
+
+    CHECK(qcel_modes_load(good_policy, strlen(good_policy), &d, &line) == QCEL_MD_OK && d.has_policy);
+    CHECK(d.policy.has_thermal && d.policy.thermal_enter == 70000 && d.policy.thermal_exit == 60000 && !strcmp(d.policy.thermal_mode, "quiet"));
+    CHECK(!strcmp(d.policy.battery_mode, "quiet") && !strcmp(d.policy.default_mode, "balanced") && d.policy.dwell == 3 &&
+          d.policy.rate_max == 4 && d.policy.rate_window == 100 && d.policy.has_operator_uid && d.policy.operator_uid == 1000);
+    CHECK(d.policy.n_machine == 2 && !strcmp(d.policy.machine[0].state, "carrying") && !strcmp(d.policy.machine[1].mode, "balanced"));
+    /* the same file standalone has no built-in modes to name */
+    CHECK(qcel_modes_parse(good_policy, strlen(good_policy), &mf, &line) == QCEL_MD_E_REF && line == 1);
+    /* a file without [policy] leaves it absent */
+    CHECK(qcel_modes_load(NULL, 0, &d, &line) == QCEL_MD_OK && !d.has_policy);
+    /* render and load again: same values */
+    {
+        qcel_modefile e;
+        CHECK(qcel_modes_load(good_policy, strlen(good_policy), &d, &line) == QCEL_MD_OK);
+        n = qcel_modes_render(&d, buf, sizeof buf);
+        CHECK(n > 0 && qcel_modes_load(buf, (size_t)n, &e, &line) == QCEL_MD_OK && memcmp(&d, &e, sizeof d) == 0);
+    }
 }
 
 static void load(void)
@@ -281,6 +329,24 @@ static void roundtrip(void)
             p->has_variant = 1; strcpy(p->variant, "small");
             p->has_dma_pool = (uint8_t)(rnd() & 1); if (p->has_dma_pool) strcpy(p->dma_pool, "/x/y");
         }
+        if (a.n_modes && (rnd() & 1)) {
+            qcel_md_policy *po = &a.policy;
+            a.has_policy = 1;
+            if (rnd() & 1) {
+                po->has_thermal = 1; po->thermal_exit = (uint32_t)rr(0, 150000); po->thermal_enter = po->thermal_exit + (uint32_t)rr(1, 50000);
+                strcpy(po->thermal_mode, a.mode[rr(0, a.n_modes - 1)].name);
+            }
+            if (rnd() & 1) strcpy(po->battery_mode, a.mode[rr(0, a.n_modes - 1)].name);
+            if (rnd() & 1) strcpy(po->default_mode, a.mode[rr(0, a.n_modes - 1)].name);
+            if (rnd() & 1) { po->has_dwell = 1; po->dwell = (uint32_t)rr(0, QCEL_MD_TICKS_MAX); }
+            if (rnd() & 1) { po->has_rate = 1; po->rate_max = (uint32_t)rr(1, QCEL_MD_TICKS_MAX); po->rate_window = (uint32_t)rr(1, QCEL_MD_TICKS_MAX); }
+            if (rnd() & 1) { po->has_operator_uid = 1; po->operator_uid = (uint32_t)rr(0, 0xffffffffu); }
+            po->n_machine = (uint8_t)rr(0, QCEL_MD_MAX_MACHINE);
+            for (i = 0; i < po->n_machine; i++) {
+                sprintf(po->machine[i].state, "st%u", i);
+                strcpy(po->machine[i].mode, a.mode[rr(0, a.n_modes - 1)].name);
+            }
+        }
         n = qcel_modes_render(&a, text, sizeof text);
         CHECK(n >= 0);
         CHECK(qcel_modes_parse(text, (size_t)n, &b, &line) == QCEL_MD_OK);
@@ -343,6 +409,7 @@ int main(void)
     good();
     bad();
     load();
+    policy();
     roundtrip();
     mutate();
     printf("modes: ok (built-ins, ~100 invalid/edge cases, 3000 round trips, 60000 random edits)\n");

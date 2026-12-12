@@ -29,6 +29,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     }
     for (i = 0; i < a.n_profiles; i++)
         if (!qcel_modes_find(&a, a.profile[i].mode)) abort();
+    if (a.has_policy && a.policy.has_thermal && a.policy.thermal_exit >= a.policy.thermal_enter) abort();
     n = qcel_modes_render(&a, text, sizeof text);
     if (n < 0) return 0;     /* a file near the size limit can render larger than the limit; that is allowed */
     if (data[0] & 1) {
