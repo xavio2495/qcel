@@ -17,11 +17,15 @@ sanitize:
 
 # libFuzzer smoke: fixed run count, clang only
 FUZZ_RUNS ?= 200000
-fuzz-smoke:
-	@mkdir -p build
-	@for f in $(wildcard tests/fuzz/fuzz_*.c); do b=build/$$(basename $$f .c); \
-	  clang -std=c99 -g -O1 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all -o $$b $$f $(CORE) && \
-	  $$b -runs=$(FUZZ_RUNS) -seed=1 || exit 1; done
+FUZZ = $(patsubst tests/fuzz/fuzz_%.c,fuzz-run-%,$(wildcard tests/fuzz/fuzz_*.c))
+fuzz-smoke: $(FUZZ)
+
+fuzz-run-%: tests/fuzz/fuzz_%.c $(CORE)
+	@mkdir -p build/corpus_$*
+	clang -std=c99 -g -O1 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all -o build/fuzz_$* $< $(CORE)
+	@build/fuzz_$* -runs=$(FUZZ_RUNS) -seed=1 -dict=tests/fuzz/fuzz.dict build/corpus_$* tests/fuzz/corpus/fuzz_$* > build/fuzz_$*.log 2>&1 \
+	  || { tail -30 build/fuzz_$*.log; exit 1; }
+	@echo "$*: $$(grep 'cov:' build/fuzz_$*.log | tail -1)"
 
 cppcheck:
 	cppcheck --error-exitcode=1 --enable=warning,portability --std=c99 core confine tests/host

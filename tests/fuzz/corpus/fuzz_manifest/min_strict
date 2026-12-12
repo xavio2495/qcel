@@ -1,0 +1,12 @@
+[device]
+pci="1af4:1000"
+bars=[0x0]
+irq="msi:7"
+path="/a"
+[dma]
+pool="/b"
+window="4K"
+confine="strict"
+[security]
+secpol_type="t"
+abilities=["mem_phys", "interrupt"]

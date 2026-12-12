@@ -1,0 +1,12 @@
+# header
+[security]  # trailing
+secpol_type = "x_1"
+[dma]
+confine = "strict" # c
+window = "1G"
+pool = "/p/q"
+[device]
+path = "/dev/qcel/1"
+irq = "msi:0"
+bars = [5, 4, 3]
+pci = "0000:00:04.0"
