@@ -144,8 +144,15 @@ int main(void)
     ent.phys = pa;
     ent.len = BUF_LEN;
     if (smmu_mapping_add(obj, SMF_READ | SMF_WRITE, 0, 1, &ent, 0) < 0) die("smmu_mapping_add A");
+#ifdef K0_DEVICE_BY_MMIO
+    /* On Arm smmuman is told the device's StreamID in its configuration, by the device's register window (it has no way to derive a
+       StreamID from a PCI address there); the device is then added by that window. */
+    rc = smmu_device_add_mmio(obj, ba[0].addr, EDU_BAR_LEN);
+    if (rc < 0) die("smmu_device_add_mmio");
+#else
     rc = smmu_device_add_pci(obj, PCI_BUS(bdf), PCI_DEV(bdf), PCI_FUNC(bdf));
     if (rc < 0) die("smmu_device_add_pci");
+#endif
 
     chid = ChannelCreate(_NTO_CHF_PRIVATE);
     coid = ConnectAttach(0, 0, chid, _NTO_SIDE_CHANNEL, 0);
