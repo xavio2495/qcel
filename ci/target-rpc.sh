@@ -32,7 +32,18 @@ boot() {   # boot QEMU_BIN with the given extra arguments, run the driver with t
 }
 
 # The simnpu build of QEMU has no user-mode network, and the plug-in needs no device: two boots, one image, one client binary.
-boot "$QEMU_SIMNPU" "-device simnpu,fault-inject=on" --phase sim --save "$work/sim.lines" || rc=1
+rm -f "$work/sim.lines"
+boot "$QEMU_SIMNPU" "-device simnpu,fault-inject=on" --phase sim --save "$work/sim.lines" 2>&1 | tee "$work/sim.out"
+sim_rc=${PIPESTATUS[0]}
+# The rpc half compares with what the simnpu half produced: if that did not run to the end, say so and show why, never crash later.
+if [ "$sim_rc" -ne 0 ] || [ ! -s "$work/sim.lines" ]; then
+    echo "TARGET sim phase produced no results (exit status $sim_rc, results file $([ -s "$work/sim.lines" ] && echo present || echo missing or empty))"
+    echo "--- last lines of the sim boot's console:"
+    tail -30 "$QNX_VM_DIR/console.log" 2>/dev/null | tr -d '\r' | cut -c1-200
+    echo "--- last lines of the sim phase's output:"
+    tail -15 "$work/sim.out" | cut -c1-200
+    rc=1
+fi
 host_qemu=$(command -v qemu-system-x86_64) || { echo "N4RPC setup: FAIL no host qemu-system-x86_64"; exit 2; }
 boot "$host_qemu" "-netdev user,id=n0 -device virtio-net-pci,netdev=n0" --phase rpc --rpcd "$root/build/qcel-rpcd" --key "$work/data/rpc.key" \
      --port "$port" --compare "$work/sim.lines" || rc=1
