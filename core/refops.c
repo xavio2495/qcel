@@ -57,7 +57,7 @@ int qcel_ref_check(const qcel_job *j, const qcel_cost_params *lim)
     return 0;
 }
 
-static int8_t sat(int32_t v) { return (int8_t)(v > 127 ? 127 : v < -128 ? -128 : v); }
+static int8_t sat(int64_t v) { return (int8_t)(v > 127 ? 127 : v < -128 ? -128 : v); }
 
 int qcel_ref_run(const qcel_job *j, const int8_t *in, const int8_t *wt, int8_t *out)
 {
@@ -66,8 +66,8 @@ int qcel_ref_run(const qcel_job *j, const int8_t *in, const int8_t *wt, int8_t *
         uint32_t M = j->d[0], N = j->d[1], K = j->d[2], m, n, k;
         for (m = 0; m < M; m++)
             for (n = 0; n < N; n++) {
-                int32_t acc = 0;
-                for (k = 0; k < K; k++) acc += (int32_t)in[(size_t)m * K + k] * wt[(size_t)k * N + n];
+                int64_t acc = 0;   /* a CONV sum can pass 32 bits: 2^20 products of 2^14 */
+                for (k = 0; k < K; k++) acc += (int64_t)in[(size_t)m * K + k] * wt[(size_t)k * N + n];
                 out[(size_t)m * N + n] = sat(acc);
             }
     } else if (j->op == QCEL_OP_CONV) {
@@ -76,12 +76,12 @@ int qcel_ref_run(const qcel_job *j, const int8_t *in, const int8_t *wt, int8_t *
         for (oy = 0; oy < ho; oy++)
             for (ox = 0; ox < wo; ox++)
                 for (co = 0; co < Co; co++) {
-                    int32_t acc = 0;
+                    int64_t acc = 0;   /* a CONV sum can pass 32 bits: 2^20 products of 2^14 */
                     for (ky = 0; ky < k; ky++)
                         for (kx = 0; kx < k; kx++) {
                             const int8_t *ip = in + ((size_t)(oy * s + ky) * W + (size_t)ox * s + kx) * Ci;
                             const int8_t *wp = wt + (((size_t)co * k + ky) * k + kx) * Ci;
-                            for (ci = 0; ci < Ci; ci++) acc += (int32_t)ip[ci] * wp[ci];
+                            for (ci = 0; ci < Ci; ci++) acc += (int64_t)ip[ci] * wp[ci];
                         }
                     out[((size_t)oy * wo + ox) * Co + co] = sat(acc);
                 }

@@ -17,6 +17,19 @@ static qcel_job job(uint16_t op, uint32_t a, uint32_t b, uint32_t c, uint32_t d,
     return j;
 }
 
+/* 2^20 products of (-128)*(-128) in one sum is 2^34: it must saturate to 127, not wrap a 32-bit accumulator (undefined behaviour). */
+static void wide_sum(void)
+{
+    qcel_job c = job(QCEL_OP_CONV, 64, 64, 256, 1, 64, 1, 64 * 64 * 256, 64 * 64 * 256, 1);
+    int8_t *a = malloc(64 * 64 * 256), *w = malloc(64 * 64 * 256), o = 0;
+    CHECK(a && w && qcel_ref_check(&c, NULL) == 0);
+    memset(a, -128, 64 * 64 * 256); memset(w, -128, 64 * 64 * 256);
+    CHECK(qcel_ref_run(&c, a, w, &o) == 0 && o == 127);
+    memset(w, 127, 64 * 64 * 256);                                                  /* and the negative end: -128*127*2^20 */
+    CHECK(qcel_ref_run(&c, a, w, &o) == 0 && o == -128);
+    free(a); free(w);
+}
+
 static void known(void)
 {
     /* GEMM 2x2x3: in = [[1,2,3],[-4,5,-6]], wt = [[1,0],[0,1],[2,-1]] */
@@ -107,6 +120,7 @@ static void refusals(void)
 int main(void)
 {
     known();
+    wide_sum();
     conv_matches_gemm();
     refusals();
     printf("refops: ok (hand-computed GEMM, saturation, RELU, CONV; 3000 random CONV shapes against im2col + GEMM; refusals)\n");
