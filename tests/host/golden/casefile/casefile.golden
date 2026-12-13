@@ -7,6 +7,7 @@ ring overhead cycles: 200
 queue depth ceiling: 4
 max job ceiling cycles: 2000000
 clock divider ceiling: 8
+server sessions in the log: 1 (the last is exported)
 == contracts ==
 contract ctl-loop priority 50 period_us 10000 deadline_us 10000 wcet_cycles 2000
 contracts in force: 1

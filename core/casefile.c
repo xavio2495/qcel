@@ -145,12 +145,15 @@ int qcel_cf_parse_log(const char *buf, size_t len, qcel_cf_log *out, unsigned *e
                 c.end = nl;
                 while (c.end > c.p && (c.end[-1] == '\r' || c.end[-1] == ' ')) c.end--; /* a trailing CR or space from a console */
                 rc = parse_event(&c, &e);
-                if (rc == QCEL_CF_OK && e.seq <= last) rc = QCEL_CF_E_ORDER;
+                if (rc == QCEL_CF_OK && e.kind != QCEL_CF_START && e.seq <= last) rc = QCEL_CF_E_ORDER;
             }
             (void)tail;
             if (rc) { if (err_line) *err_line = line; memset(out, 0, sizeof *out); return rc; }
             if (out->n >= QCEL_CF_MAX_EVENTS) { if (err_line) *err_line = line; memset(out, 0, sizeof *out); return QCEL_CF_E_TOOBIG; }
-            if (e.kind == QCEL_CF_START) have_start = 1;
+            if (e.kind == QCEL_CF_START) { /* a new server run: its numbering starts again and the earlier run is superseded */
+                if (e.seq != 1) { if (err_line) *err_line = line; memset(out, 0, sizeof *out); return QCEL_CF_E_ORDER; }
+                have_start = 1; out->n = 0; out->sessions++;
+            }
             last = e.seq;
             out->ev[out->n++] = e;
         }
@@ -220,6 +223,7 @@ int qcel_cf_render(const qcel_cf_in *in, char *out, size_t cap)
     put(&o, "== environment ==\nnominal clock hz: %llu\nring overhead cycles: %llu\nqueue depth ceiling: %llu\nmax job ceiling cycles: %llu\nclock divider ceiling: %llu\n",
         (unsigned long long)start->f_hz, (unsigned long long)start->overhead, (unsigned long long)start->depth_max,
         (unsigned long long)start->job_max, (unsigned long long)start->clk_max);
+    put(&o, "server sessions in the log: %u (the last is exported)\n", in->log->sessions);
     put(&o, "== contracts ==\n");
     for (i = 0; i < nlive; i++)
         put(&o, "contract %s priority %u period_us %llu deadline_us %llu wcet_cycles %llu\n", live[i].name, live[i].prio,
@@ -334,7 +338,7 @@ unsigned qcel_cf_check(const char *doc, size_t len)
         } else if (sec == 0) return line;
         else switch (sec) {
         case 1: if (!starts(p, n, "nominal clock hz: ") && !starts(p, n, "ring overhead cycles: ") && !starts(p, n, "queue depth ceiling: ") &&
-                    !starts(p, n, "max job ceiling cycles: ") && !starts(p, n, "clock divider ceiling: ")) return line;
+                    !starts(p, n, "max job ceiling cycles: ") && !starts(p, n, "clock divider ceiling: ") && !starts(p, n, "server sessions in the log: ")) return line;
             break;
         case 2: if (!starts(p, n, "contract ") && !starts(p, n, "contracts in force: ")) return line;
             break;

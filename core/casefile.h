@@ -12,7 +12,8 @@
    The admission log is the server's structured log: slog2 lines (or the server's stderr mirror) that contain
    "admission seq=<n> kind=<kind> <key>=<value> ...". Everything else in the input is ignored. Values are tokens
    ([A-Za-z0-9_.-]+), decimal numbers (no sign, no leading zero) or one trailing quoted text of printable ASCII
-   without a double quote. The input is hostile: a malformed or out-of-order admission line refuses the whole log. */
+   without a double quote. A "start" event (always sequence number 1) begins a new server session: a log that spans
+   several server runs yields the last one. The input is hostile: a malformed or out-of-order admission line refuses the whole log. */
 
 #define QCEL_CF_MAX_LOG (1u << 20)
 #define QCEL_CF_MAX_LINE 512u
@@ -52,6 +53,7 @@ typedef struct {
 typedef struct {
     qcel_cf_event ev[QCEL_CF_MAX_EVENTS];
     unsigned n;
+    unsigned sessions;                    /* "start" events seen; only the last session's events are kept */
 } qcel_cf_log;
 
 /* Parses the admission lines out of a log. On error *err_line is the line (1-based). */
