@@ -213,6 +213,23 @@ int main(int argc, char **argv)
         memset(&c1, 0, sizeof c1); strcpy(c1.name, "ctl-loop"); c1.period_ns = c1.deadline_ns = 10000000ull; c1.wcet_cycles = 2000;
         rc = qcel_contract(fd, &c1);
         report("contract-registered", rc == 0 && c1.result == 0 && c1.contract_id != 0, "");
+        {   /* the name is written into the admission log that qcel-casefile parses: nothing but [A-Za-z0-9_.-] */
+            static const char *const bad[] = { "a b", "a\"b", "a=b", "a\nb", "a,b", "ctl loop", "\x01" };
+            unsigned k, refused = 0;
+            qcel_contract_t t;
+            for (k = 0; k < sizeof bad / sizeof bad[0]; k++) {
+                memset(&t, 0, sizeof t); strcpy(t.name, bad[k]); t.period_ns = t.deadline_ns = 10000000ull; t.wcet_cycles = 2000;
+                if (qcel_contract(fd, &t) == EINVAL) refused++;
+            }
+            snprintf(msg, sizeof msg, "%u of %u refused", refused, (unsigned)(sizeof bad / sizeof bad[0]));
+            report("contract-names-outside-the-safe-set-refused", refused == sizeof bad / sizeof bad[0], msg);
+            memset(&t, 0, sizeof t); strcpy(t.name, "A_b-c.9"); t.period_ns = t.deadline_ns = 10000000ull; t.wcet_cycles = 2000;
+            rc = qcel_contract(fd, &t);
+            report("contract-name-in-the-safe-set-accepted", rc == 0 && t.result == 0, "");
+            t.flags = 1; (void)qcel_contract(fd, &t);
+            memset(&t, 0, sizeof t); strcpy(t.name, "huge"); t.period_ns = t.deadline_ns = 3601ull * 1000000000ull; t.wcet_cycles = 2000;
+            report("absurd-period-refused", qcel_contract(fd, &t) == EINVAL, "");
+        }
         memset(&hopeless, 0, sizeof hopeless); strcpy(hopeless.name, "too-tight"); hopeless.period_ns = hopeless.deadline_ns = 1000000ull; hopeless.wcet_cycles = 1000;
         rc = qcel_contract(fd, &hopeless);
         snprintf(msg, sizeof msg, "%.100s", hopeless.why);

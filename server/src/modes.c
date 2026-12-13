@@ -270,6 +270,18 @@ int qcel_admit_cfg(struct qcel_server *s, const qcel_cfg *cand, qcel_admit_t *ou
     return rc == QCEL_E_INVAL ? EINVAL : 0;
 }
 
+/* The name goes into the admission log that qcel-casefile parses: one word of safe characters, and numbers that fit a log line. */
+static int contract_ok(const qcel_contract_t *c)
+{
+    size_t i, n = strnlen(c->name, sizeof c->name);
+    if (n == 0 || n >= sizeof c->name) return 0;
+    for (i = 0; i < n; i++) {
+        char ch = c->name[i];
+        if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '.' || ch == '-')) return 0;
+    }
+    return c->period_ns <= 3600ull * 1000000000ull && c->wcet_cycles <= 1000000000000ull;   /* an hour; 10^12 cycles */
+}
+
 int qcel_contract_op(struct qcel_server *s, int slot, int prio, qcel_contract_t *c)
 {
     unsigned i, mine = 0, free_i = QCEL_MAX_CONTRACTS;
@@ -286,8 +298,7 @@ int qcel_contract_op(struct qcel_server *s, int slot, int prio, qcel_contract_t 
         c->result = 0;
         goto out;
     }
-    if (c->period_ns == 0 || c->deadline_ns == 0 || c->deadline_ns > c->period_ns || c->wcet_cycles == 0 ||
-        memchr(c->name, 0, sizeof c->name) == NULL || c->name[0] == '\0') { rc = EINVAL; goto out; }
+    if (c->period_ns == 0 || c->deadline_ns == 0 || c->deadline_ns > c->period_ns || c->wcet_cycles == 0 || !contract_ok(c)) { rc = EINVAL; goto out; }
     for (i = 0; i < QCEL_MAX_CONTRACTS; i++) {
         if (!s->contracts[i].used) { if (free_i == QCEL_MAX_CONTRACTS) free_i = i; }
         else if (s->contracts[i].ctx_slot == slot) mine++;
