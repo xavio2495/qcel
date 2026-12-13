@@ -8,12 +8,20 @@
 # The learned policy is regenerated every run and never committed (it is tool output about SDP processes).
 #   heavy <who> target-secure -- ci/target-secure.sh
 set -uo pipefail
+# Every way out says how the run ended: a step that stops early must never look like a run with nothing to report.
+reported=''
+finish() {
+    local rc=$?
+    [ -n "$reported" ] || [ "$rc" -eq 0 ] || echo "SECURE result: FAIL (stopped early with status $rc, before any check ran or after a setup step failed)"
+    [ -n "${work:-}" ] || return 0
+    [ -n "${KEEP_WORK:-}" ] && cp -r "$work" "$KEEP_WORK"; rm -rf "$work"
+}
+trap finish EXIT
 root=$(cd "$(dirname "$0")/.." && pwd)
 . "$root/image/m0/env.sh"
 need_sdp
 need_simnpu_qemu
 work=$(mktemp -d)
-trap '[ -n "${KEEP_WORK:-}" ] && cp -r "$work" "$KEEP_WORK"; rm -rf "$work"' EXIT
 export QEMU_BIN=$QEMU_SIMNPU QEMU_EXTRA="-device simnpu"
 ECAM=0xb0000000   # QEMU q35 MCFG base (read from the ACPI MCFG table)
 
@@ -141,6 +149,6 @@ out=$("$root/image/m0/session.sh" "${cmds[@]}" 2>&1 | tr -d '\r')
 printf '%s\n' "$out" | grep -E '^(SECURE|H5|LOG) '
 fails=$(printf '%s\n' "$out" | grep -cE '^(SECURE|H5) .*: FAIL')
 n=$(printf '%s\n' "$out" | grep -cE '^(SECURE [a-z0-9-]+|H5 (own|foreign)[a-z-]*): ')
-[ "$n" -eq 23 ] || { echo "SECURE harness: FAIL (got $n of 23 checks)"; printf '%s\n' "$out" | tail -25; exit 2; }
-echo "SECURE result: $([ "$fails" -eq 0 ] && echo PASS || echo FAIL) ($fails failed)"
+[ "$n" -eq 23 ] || { reported=1; echo "SECURE harness: FAIL (got $n of 23 checks)"; printf '%s\n' "$out" | tail -25; exit 2; }
+reported=1; echo "SECURE result: $([ "$fails" -eq 0 ] && echo PASS || echo FAIL) ($fails failed)"
 [ "$fails" -eq 0 ]
