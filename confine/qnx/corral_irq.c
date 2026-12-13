@@ -1,11 +1,11 @@
-#include "hw.h"
+#include "corral.h"
 #include <errno.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <sys/neutrino.h>
 #include <sys/slog2.h>
 
-struct ist { int irq, idx; qcel_irq_fn fn; void *arg; int prio; };
+struct ist { int irq, idx; corral_irq_fn fn; void *arg; int prio; };
 
 /* No I/O privilege is needed: attaching and waiting work without ThreadCtl(_NTO_TCTL_IO). Attaches in the thread that waits; the vector is unmasked only after the handler has run, so none are lost. */
 static void *ist_main(void *p)
@@ -15,19 +15,19 @@ static void *ist_main(void *p)
     free(p);
     id = InterruptAttachThread(s.irq, _NTO_INTR_FLAGS_TRK_MSK);
     if (id == -1) {
-        qcel_log(SLOG2_ERROR, "irq: InterruptAttachThread(%d) failed (%d)", s.irq, errno);
+        corral_log(SLOG2_ERROR, "irq: InterruptAttachThread(%d) failed (%d)", s.irq, errno);
         return NULL;
     }
-    qcel_log(SLOG2_INFO, "irq: vector %d attached (id %d)", s.idx, id);
+    corral_log(SLOG2_INFO, "irq: vector %d attached (id %d)", s.idx, id);
     for (;;) {
-        if (InterruptWait(0, NULL) == -1) { qcel_log(SLOG2_INFO, "irq: wait error %d", errno); continue; }
+        if (InterruptWait(0, NULL) == -1) { corral_log(SLOG2_INFO, "irq: wait error %d", errno); continue; }
         s.fn(s.arg, s.idx);
         InterruptUnmask(s.irq, id);
     }
     return NULL;
 }
 
-int qcel_irq_start(int irq, int vector_index, int priority, qcel_irq_fn fn, void *arg)
+int corral_irq_start(int irq, int vector_index, int priority, corral_irq_fn fn, void *arg)
 {
     pthread_attr_t at;
     struct sched_param sp;
@@ -45,6 +45,6 @@ int qcel_irq_start(int irq, int vector_index, int priority, qcel_irq_fn fn, void
     rc = pthread_create(&t, &at, ist_main, s);
     pthread_attr_destroy(&at);
     if (rc) { free(s); return -rc; }
-    qcel_log(SLOG2_INFO, "irq: vector %d (irq %d) served at priority %d", vector_index, irq, priority);
+    corral_log(SLOG2_INFO, "irq: vector %d (irq %d) served at priority %d", vector_index, irq, priority);
     return 0;
 }

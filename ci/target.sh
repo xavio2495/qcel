@@ -75,6 +75,7 @@ checks=(
   "x2-exit-status|/proc/boot/qcel-confine /proc/boot/x2_edu.manifest -- /proc/boot/x2_confine_launch exit 7; [ \$? -eq 7 ]"
   "x2-sigterm-forwarded|/proc/boot/qcel-confine /proc/boot/x2_edu.manifest -- /proc/boot/x2_confine_launch wait & l=\$!; sleep 2; kill -TERM \$l; wait \$l; [ \$? -eq 143 ]"
   "x2-refuses-bad-manifest|/proc/boot/qcel-confine /proc/boot/none.manifest -- /proc/boot/x2_confine_launch exit 0; [ \$? -eq 125 ]"
+  "o4-second-driver-under-qcel-confine|ksh /proc/boot/o4_edu.sh | tee /tmp/o4.out | grep -q '^O4 result: PASS'"
   "x2-confined-server-selftest|/proc/boot/qcel-confine /proc/boot/x2_simnpu.manifest -- /proc/boot/qcel-server --manifest /proc/boot/x2_simnpu.manifest --selftest 10000 | grep -q '^SELFTEST PASS'"
   "x2-confined-server-devctl|/proc/boot/qcel-confine /proc/boot/x2_simnpu.manifest -- /proc/boot/qcel-server --manifest /proc/boot/x2_simnpu.manifest & sleep 3; /proc/boot/m2_devctl; rc=\$?; slay -f qcel-server; exit \$rc"
   "g-modes-daemon|ksh /proc/boot/g_modes.sh | tee /tmp/gm.out | grep -q '^GMODES result: PASS'"
@@ -93,7 +94,7 @@ for c in "${checks[@]}"; do
     cmds+=("( $cmd ) >/dev/null 2>&1; echo \"TARGET $name: \$( [ \$? -eq 0 ] && echo XPASS || echo XFAIL )\"")
   else
     # Every check starts clean: no driver or daemon left over from an earlier check, /dev/qcel/0 free.
-  clean='slay -f qcel-server qcel-server-prod qcel-modes qcel-confine >/dev/null 2>&1; n=0; while [ -e /dev/qcel/0 ] && [ $n -lt 10 ]; do sleep 1; n=$((n+1)); done'
+  clean='slay -f qcel-server qcel-server-prod qcel-modes qcel-confine edu-drv >/dev/null 2>&1; n=0; while [ -e /dev/qcel/0 ] && [ $n -lt 10 ]; do sleep 1; n=$((n+1)); done'
   # A failing check shows its last lines, so an intermittent failure leaves evidence.
   cmds+=("$clean; ( $cmd ) >/tmp/chk.out 2>&1; r=\$?; echo \"TARGET $name: \$( [ \$r -eq 0 ] && echo PASS || echo FAIL )\"; [ \$r -eq 0 ] || tail -15 /tmp/chk.out")
   fi
