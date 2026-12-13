@@ -62,5 +62,6 @@ accel.max_job_cycles = 5
 TOML
 check gs-production-refuses-file-profiles "! /proc/boot/qcel-modes-prod --modes /tmp/gs_unsigned.toml"
 
+rm -f /tmp/profiles.signed /tmp/profiles.version /tmp/profiles.version.tmp /tmp/gs.log /tmp/gs_unsigned.toml
 echo "GSIGNED result: $( [ $fails -eq 0 ] && echo PASS || echo FAIL ) ($fails failed)"
 [ $fails -eq 0 ]

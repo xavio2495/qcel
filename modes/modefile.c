@@ -384,6 +384,12 @@ static int parse_sched(const char **pp, qcel_md_sched *s)
             if (have & 4u) return QCEL_MD_E_DUP;
             if ((rc = parse_sporadic(&p, s)) != 0) return rc;
             have |= 4u;
+        } else if (!strcmp(key, "uid")) {
+            if (have & 8u) return QCEL_MD_E_DUP;
+            if ((rc = parse_uint(&p, &v)) != 0) return rc;
+            if (v > 0xfffffffeu) return QCEL_MD_E_VALUE;
+            s->uid = (uint32_t)v;
+            have |= 8u;
         } else {
             return QCEL_MD_E_KEY;
         }
@@ -744,6 +750,7 @@ int qcel_modes_render(const qcel_modefile *m, char *buf, size_t cap)
             const qcel_md_sched *c = &d->sched[k];
             put(&s, "sched.\""); put(&s, c->name); put(&s, "\" = { ");
             putf(&s, "prio = %llu%.0llu", c->prio, 0);
+            if (c->uid) putf(&s, ", uid = %llu%.0llu", c->uid, 0);
             if (c->runmask) putf(&s, ", runmask = \"0x%llx\"%.0llu", c->runmask, 0);
             if (c->sporadic) {
                 put(&s, ", sporadic = { budget = "); put_dur(&s, c->budget);

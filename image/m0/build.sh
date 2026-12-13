@@ -80,6 +80,7 @@ echo "[perms=0755] g_real.sh=$repo/tests/target/g_real.sh" >> "$vm/local/snippet
 echo "[perms=0644] g_real.toml=$repo/tests/target/g_real.toml" >> "$vm/local/snippets/ifs_files.custom.tests"
 echo "[perms=0644] g_signed.toml=$repo/tests/target/g_signed.toml" >> "$vm/local/snippets/ifs_files.custom.tests"
 echo "[perms=0644] g_typed.toml=$repo/tests/target/g_typed.toml" >> "$vm/local/snippets/ifs_files.custom.tests"
+echo "[perms=0644] g_prod.toml=$repo/tests/target/g_prod.toml" >> "$vm/local/snippets/ifs_files.custom.tests"
 for mf in "$repo"/tests/target/*.manifest; do
   [ -e "$mf" ] && echo "[perms=0644] $(basename "$mf")=$mf" >> "$vm/local/snippets/ifs_files.custom.tests"
 done

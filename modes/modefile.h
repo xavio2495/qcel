@@ -48,6 +48,7 @@ enum {
 
 typedef struct {
     char name[QCEL_MD_NAME_LEN];   /* process the daemon schedules */
+    uint32_t uid;                  /* the owner of the processes it schedules; the daemon reads no other process (default 0) */
     uint16_t prio;                 /* 1..255 */
     uint32_t runmask;              /* 0 = leave unchanged */
     uint8_t sporadic;              /* budget, period and low are set */

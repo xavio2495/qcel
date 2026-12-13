@@ -258,6 +258,34 @@ static void policy(void)
     }
 }
 
+static void sched_uid(void)
+{
+    static const char ok[] =
+        "[mode.a]\naccel.clk_div = 1\naccel.queue_depth = 1\naccel.max_job_cycles = 1000\n"
+        "sched.\"p1\" = { prio = 20, uid = 1234 }\nsched.\"p2\" = { prio = 21 }\n";
+    qcel_modefile m, back;
+    unsigned line = 0, i;
+    char buf[4096];
+    int n;
+    static const char *const bad[] = {
+        "sched.\"p\" = { prio = 5, uid = 1, uid = 2 }\n", "sched.\"p\" = { prio = 5, uid = \"1\" }\n",
+        "sched.\"p\" = { prio = 5, uid = 4294967295 }\n", "sched.\"p\" = { prio = 5, uid = -1 }\n"
+    };
+
+    CHECK(qcel_modes_load(ok, sizeof ok - 1, &m, &line) == QCEL_MD_OK);
+    CHECK(qcel_modes_find(&m, "a")->n_sched == 2);
+    for (i = 0; i < 2; i++) CHECK(qcel_modes_find(&m, "a")->sched[i].uid == (!strcmp(qcel_modes_find(&m, "a")->sched[i].name, "p1") ? 1234u : 0u));   /* root unless said otherwise */
+    n = qcel_modes_render(&m, buf, sizeof buf);
+    CHECK(n > 0 && qcel_modes_load(buf, (size_t)n, &back, &line) == QCEL_MD_OK && qcel_modes_find(&back, "a")->n_sched == 2);
+    for (i = 0; i < 2; i++) CHECK(qcel_modes_find(&back, "a")->sched[i].uid == (!strcmp(qcel_modes_find(&back, "a")->sched[i].name, "p1") ? 1234u : 0u));
+    CHECK(1);
+    for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        char f[512];
+        snprintf(f, sizeof f, "[mode.a]\naccel.clk_div = 1\naccel.queue_depth = 1\naccel.max_job_cycles = 1000\n%s", bad[i]);
+        CHECK(qcel_modes_load(f, strlen(f), &m, &line) != QCEL_MD_OK);
+    }
+}
+
 static void signed_set(void)
 {
     static const char base_text[] =
@@ -466,6 +494,7 @@ int main(void)
     load();
     policy();
     signed_set();
+    sched_uid();
     roundtrip();
     mutate();
     printf("modes: ok (built-ins, ~100 invalid/edge cases, 3000 round trips, 60000 random edits)\n");

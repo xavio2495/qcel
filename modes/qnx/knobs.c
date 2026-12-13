@@ -11,6 +11,7 @@
 #include <sched.h>
 #include <sys/neutrino.h>
 #include <sys/procfs.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define MAX_PIDS 8
@@ -49,7 +50,10 @@ static int exe_name(pid_t pid, char *out, size_t cap)
     return 1;
 }
 
-static unsigned find_pids(const char *name, pid_t *pids, unsigned max)
+/* Processes named `name` and owned by `uid`. The owner is read first, from the process's directory, and the name only of a
+   process that belongs to the managed uid: the daemon's ability to read another process is limited to that uid, and it
+   never tries the rest. */
+static unsigned find_pids(const char *name, uid_t uid, pid_t *pids, unsigned max)
 {
     DIR *d = opendir("/proc");
     struct dirent *e;
@@ -64,6 +68,11 @@ static unsigned find_pids(const char *name, pid_t *pids, unsigned max)
         if (!isdigit((unsigned char)*p)) continue;
         v = strtol(p, &end, 10);
         if (*end || v < 1 || v == (long)getpid()) continue;
+        {   char dir[32];
+            struct stat st;
+            snprintf(dir, sizeof dir, "/proc/%ld", v);
+            if (stat(dir, &st) != 0 || st.st_uid != uid) continue;
+        }
         if (exe_name((pid_t)v, exe, sizeof exe) && !strcmp(exe, name)) pids[n++] = (pid_t)v;
     }
     closedir(d);
@@ -79,13 +88,13 @@ static void ns_to_ts(uint64_t ns, struct timespec *ts)
 static void apply_one(const qcel_md_sched *s, qcel_knob_report *rep)
 {
     pid_t pids[MAX_PIDS];
-    unsigned n = find_pids(s->name, pids, MAX_PIDS), i;
+    unsigned n = find_pids(s->name, (uid_t)s->uid, pids, MAX_PIDS), i;
     unsigned ok_prio = 0, ok_spor = 0, ok_mask = 0;
     int e_prio = 0, e_spor = 0, e_mask = 0;
     char pc[32], det[96];
 
     if (n == 0) {
-        note(rep, "sched %s: not applied (no process with that name is running)", s->name);
+        note(rep, "sched %s: not applied (no process with that name is running, owned by uid %u)", s->name, (unsigned)s->uid);
         return;
     }
     for (i = 0; i < n; i++) {
