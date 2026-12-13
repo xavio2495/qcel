@@ -13,6 +13,10 @@
 //
 // Every wake-up re-polls every pending job, so an event may be lost or coalesced without a job being missed, and a job
 // that completed before async_wait was called is found at once. Asio is used header-only (Boost Software License 1.0).
+//
+// Ordering: each handler runs exactly once, but there is NO ordering guarantee between handlers, nor between a handler and
+// the jobs submitted after its job. A completion can be delivered after any number of later submissions. A client must
+// therefore not reuse a job's input or output buffers until that job's handler has run; recycle them from the handler.
 #pragma once
 
 #include <asio.hpp>
