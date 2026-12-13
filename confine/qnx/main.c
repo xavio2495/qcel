@@ -240,7 +240,7 @@ int main(int argc, char **argv)
     if (argc >= 4 && strcmp(argv[2], "--") == 0 && argv[1][0] != '-') {
         if (load_manifest(argv[1], &m) || qcel_resolve_facts(&m, &f) || make_plan(&m, &f, &p)) return QCEL_LAUNCH_FAILED;
         if (preflight(&m, &p)) return QCEL_LAUNCH_FAILED;
-        return qcel_launch(&p, &argv[3]);
+        return qcel_launch(&p, m.secpol_type, &argv[3]);
     }
 #else
     (void)print_plan;

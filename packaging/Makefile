@@ -33,7 +33,7 @@ $(B)/qcel-ctl: $(R)/tools/qcel-ctl.c $(R)/lib/libqcel.c
 $(B)/qcel-confine: $(R)/confine/qnx/main.c $(R)/confine/qnx/launch.c $(wildcard $(R)/confine/*.c $(R)/confine/*.h)
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) -o $@ $(R)/confine/qnx/main.c $(R)/confine/qnx/launch.c \
-	    $(R)/confine/manifest.c $(R)/confine/plan.c $(R)/confine/facts.c $(R)/confine/mcfg.c $(R)/confine/stamp.c $(R)/confine/sha256.c -lpci
+	    $(R)/confine/manifest.c $(R)/confine/plan.c $(R)/confine/facts.c $(R)/confine/mcfg.c $(R)/confine/stamp.c $(R)/confine/sha256.c -lpci -lsecpol
 
 install: all
 	install -d $(DESTDIR)$(PREFIX)/sbin $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/lib $(DESTDIR)$(PREFIX)/include/qcel

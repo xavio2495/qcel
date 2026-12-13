@@ -36,8 +36,13 @@ mkstamped() {   # SRC OUTNAME STAMPNAME: the manifest with a stamp line after it
 for n in stale fresh; do
     mkstamped "$root/examples/edu/edu.manifest" "edu-$n.manifest" "edu-$n.stamp"
     mkstamped "$root/tests/target/x2_simnpu.manifest" "srv-$n.manifest" "srv-$n.stamp"
+    # the policy regenerated for the shifted boot is a different type; the manifest that goes with it names it
+    if [ $n = fresh ]; then sed -i 's|^secpol_type = .*|secpol_type = "edu_shift_t"|' "$work/sd/edu-fresh.manifest"; sed -i 's|^secpol_type = .*|secpol_type = "srv_shift_t"|' "$work/sd/srv-fresh.manifest"; fi
     echo placeholder > "$work/sd/edu-$n.stamp"; echo placeholder > "$work/sd/srv-$n.stamp"
 done
+# a manifest whose type does not exist: the launcher must refuse it at the type, not run the driver as something else
+sed 's|^secpol_type = .*|secpol_type = "no_such_t"|' "$root/examples/edu/edu.manifest" | sed 's|^\(secpol_type = .*\)$|\1\nstamp = "/proc/boot/edu-badtype.stamp"|' > "$work/sd/edu-badtype.manifest"
+echo placeholder > "$work/sd/edu-badtype.stamp"
 export EXTRA_IFS_DATA="$work/sd"
 
 echo "== learn (develop mode)"
@@ -60,7 +65,8 @@ enforce_cmds() {   # args: own BAR, foreign BAR, foreign interrupt
     "on -T o4_launch_t /proc/boot/edu-drv --selftest >/tmp/ip3.out 2>&1; echo FINDING launcher-selftest \$(grep -c '^EDU result: PASS' /tmp/ip3.out); echo FINDING edu-live \$(sed -n 's/.*edu: irq: vector 0 (irq \\([0-9]*\\)) served.*/\\1/p' /tmp/ip3.out)" \
     "for m in root nonroot both deny-root deny-nonroot deny-both; do on -T o4_launch_t /proc/boot/irq_probe --narrow \$m 259 259 257 258 259 260 261 262 >/tmp/ip5.out 2>&1; echo FINDING narrow-\$m \$(sed -n 's/^NARROW [a-z-]* rc //p' /tmp/ip5.out) attached \$(sed -n 's/^ATTACHED //p' /tmp/ip5.out); done" \
     "on -T o4_launch_t /proc/boot/qcel-confine /proc/boot/edu-stale.manifest -- /proc/boot/edu-drv --selftest >/tmp/a1.out 2>&1; echo FINDING A-stale-rc \$?; echo FINDING A-stale-ran \$(grep -c '^EDU ' /tmp/a1.out); echo FINDING A-stale-msg \$(grep -c 'device facts changed since the policy was generated' /tmp/a1.out)" \
-    "on -T o4_launch_t /proc/boot/qcel-confine /proc/boot/edu-fresh.manifest -- /proc/boot/edu-drv --selftest >/tmp/a2.out 2>&1; echo FINDING A-fresh-rc \$?; echo FINDING A-fresh-pass \$(grep -c '^EDU result: PASS' /tmp/a2.out)" \
+    "on -T o4_launch_t /proc/boot/qcel-confine /proc/boot/edu-fresh.manifest -- /proc/boot/edu-drv --selftest >/tmp/a2.out 2>&1; echo FINDING A-fresh-rc \$?; echo FINDING A-fresh-pass \$(grep -c '^EDU result: PASS' /tmp/a2.out); echo FINDING A-child-type \$(sed -n 's/.*security type id: \\([0-9]*\\).*/\\1/p' /tmp/a2.out | head -1)" \
+    "on -T o4_launch_t /proc/boot/qcel-confine /proc/boot/edu-badtype.manifest -- /proc/boot/edu-drv --selftest >/tmp/a6.out 2>&1; echo FINDING A-badtype-rc \$?; echo FINDING A-badtype-ran \$(grep -c '^EDU ' /tmp/a6.out); echo FINDING A-badtype-msg \$(grep -c 'cannot start the driver as security type' /tmp/a6.out); echo FINDING A-badtype-diag \$(sed -n 's/^qcel-confine: driver type //p' /tmp/a6.out | head -1 | tr ' ' '_')" \
     "on -T o4_launch_t /proc/boot/qcel-confine /proc/boot/edu.manifest -- /proc/boot/edu-drv --selftest >/tmp/a5.out 2>&1; echo FINDING A-nostamp-rc \$?; echo FINDING A-nostamp-ran \$(grep -c '^EDU ' /tmp/a5.out); echo FINDING A-nostamp-msg \$(grep -c 'names no facts stamp' /tmp/a5.out)" \
     "on -T edu_shift_t /proc/boot/edu-drv --selftest >/tmp/a3.out 2>&1; echo FINDING A-regen-pass \$(grep -c '^EDU result: PASS' /tmp/a3.out)" \
     "on -T edu_shift_t /proc/boot/irq_probe 257 258 259 260 261 262 >/tmp/a4.out 2>&1; echo FINDING A-regen-attached \$(sed -n 's/^ATTACHED //p' /tmp/a4.out)" \
@@ -68,10 +74,11 @@ enforce_cmds() {   # args: own BAR, foreign BAR, foreign interrupt
     "on -T edu_drv_t /proc/boot/edu-drv >/tmp/b0.log 2>&1 & sleep 3; echo FINDING B-edu-live \$(sed -n 's/.*edu: irq: vector 0 (irq \\([0-9]*\\)) served.*/\\1/p' /tmp/b0.log)" \
     "on -T o4_launch_t /proc/boot/qcel-server --manifest /proc/boot/x2_simnpu.manifest --selftest 200 >/tmp/b9.out 2>&1; echo FINDING B-server-live \$(sed -n 's/.*qcel: irq: vector [0-9] (irq \\([0-9]*\\)) served.*/\\1/p' /tmp/b9.out)" \
     "on -T o4_launch_t /proc/boot/qcel-confine /proc/boot/srv-stale.manifest -- /proc/boot/qcel-server --manifest /proc/boot/srv-stale.manifest --selftest 200 >/tmp/b1.out 2>&1; echo FINDING B-stale-rc \$?; echo FINDING B-stale-ran \$(grep -c '^SELFTEST' /tmp/b1.out); echo FINDING B-stale-msg \$(grep -c 'device facts changed since the policy was generated' /tmp/b1.out)" \
-    "on -T o4_launch_t /proc/boot/qcel-confine /proc/boot/srv-fresh.manifest -- /proc/boot/qcel-server --manifest /proc/boot/srv-fresh.manifest --selftest 200 >/tmp/b2.out 2>&1; echo FINDING B-fresh-rc \$?; echo FINDING B-fresh-pass \$(grep -c '^SELFTEST PASS' /tmp/b2.out)" \
+    "on -T o4_launch_t /proc/boot/qcel-confine /proc/boot/srv-fresh.manifest -- /proc/boot/qcel-server --manifest /proc/boot/srv-fresh.manifest --selftest 200 >/tmp/b2.out 2>&1; echo FINDING B-fresh-rc \$?; echo FINDING B-fresh-pass \$(grep -c '^SELFTEST PASS' /tmp/b2.out); echo FINDING B-child-type \$(sed -n 's/.*security type id: \\([0-9]*\\).*/\\1/p' /tmp/b2.out | head -1)" \
     "on -T o4_launch_t /proc/boot/qcel-confine /proc/boot/x2_simnpu.manifest -- /proc/boot/qcel-server --manifest /proc/boot/x2_simnpu.manifest --selftest 200 >/tmp/b5.out 2>&1; echo FINDING B-nostamp-rc \$?; echo FINDING B-nostamp-ran \$(grep -c '^SELFTEST' /tmp/b5.out); echo FINDING B-nostamp-msg \$(grep -c 'names no facts stamp' /tmp/b5.out)" \
     "on -T srv_shift_t /proc/boot/qcel-server --manifest /proc/boot/x2_simnpu.manifest --selftest 200 >/tmp/b3.out 2>&1; echo FINDING B-regen-pass \$(grep -c '^SELFTEST PASS' /tmp/b3.out)" \
     "on -T srv_shift_t /proc/boot/irq_probe 257 258 259 260 261 262 263 264 >/tmp/b4.out 2>&1; echo FINDING B-regen-attached \$(sed -n 's/^ATTACHED //p' /tmp/b4.out)" \
+    "echo FINDING ref-edu-type \$(sed -n 's/.*security type id: \\([0-9]*\\).*/\\1/p' /tmp/a3.out | head -1); echo FINDING ref-launch-type \$(sed -n 's/.*security type id: \\([0-9]*\\).*/\\1/p' /tmp/ip3.out | head -1); echo FINDING ref-srv-type \$(sed -n 's/.*security type id: \\([0-9]*\\).*/\\1/p' /tmp/b3.out | head -1)" \
     "slay -f edu-drv; sleep 1; echo edu-stopped" \
     "/proc/boot/x2_confine_launch hold >/dev/null 2>&1 & sleep 1; echo held" \
     "on -T qcel_modes_t /proc/boot/qcel-modes --modes /proc/boot/g_modes.toml --manual-ticks --fake-server 2>/tmp/m.log & sleep 2; echo started" \
@@ -127,9 +134,10 @@ printf 'bar 0 %s %s\nirq 0 %s\necam %s\nfunction %d %d 0\n' "$ebar" "$elen" "$e1
 mkdir -p "$work/sd2"; cp "$work/sd"/*.manifest "$work/sd2"/
 EDU_M=$root/examples/edu/edu.manifest; SRV_M=$root/tests/target/x2_simnpu.manifest
 "$work/confine-host" --secpol "$EDU_M" --facts "$work/edu_facts.txt" --stamp "$work/sd2/edu-stale.stamp" >/dev/null &&
-"$work/confine-host" --secpol "$EDU_M" --facts "$work/edu_facts1.txt" --stamp "$work/sd2/edu-fresh.stamp" >/dev/null &&
+"$work/confine-host" --secpol "$work/sd2/edu-fresh.manifest" --facts "$work/edu_facts1.txt" --stamp "$work/sd2/edu-fresh.stamp" >/dev/null &&
+"$work/confine-host" --secpol "$work/sd2/edu-badtype.manifest" --facts "$work/edu_facts1.txt" --stamp "$work/sd2/edu-badtype.stamp" >/dev/null &&
 "$work/confine-host" --secpol "$SRV_M" --facts "$work/srv_facts0.txt" --stamp "$work/sd2/srv-stale.stamp" > "$work/srv_fragment_launcher.txt" &&
-"$work/confine-host" --secpol "$SRV_M" --facts "$work/srv_facts1.txt" --stamp "$work/sd2/srv-fresh.stamp" >/dev/null || { echo "SECURE stamps: FAIL (the planner refused the facts)"; exit 2; }
+"$work/confine-host" --secpol "$work/sd2/srv-fresh.manifest" --facts "$work/srv_facts1.txt" --stamp "$work/sd2/srv-fresh.stamp" >/dev/null || { echo "SECURE stamps: FAIL (the planner refused the facts)"; exit 2; }
 # the server's stamp must describe the policy the server actually gets
 if diff -q "$work/srv_fragment_launcher.txt" "$work/fragment.txt" >/dev/null; then echo "SECURE server-stamp-describes-the-servers-policy: PASS"; else echo "SECURE server-stamp-describes-the-servers-policy: FAIL"; exit 2; fi
 sed 's|^secpol_type = .*|secpol_type = "edu_shift_t"|' "$EDU_M" > "$work/edu_shift.manifest"
@@ -201,6 +209,11 @@ for t, fragfile in (("edu_shift_t", edu_shift_frag), ("srv_shift_t", srv_shift_f
     if 'type %s;' % t not in s:
         x = 'type %s;\n' % t + x
     f += '\n' + x
+# The launcher test names a type that must not exist. The learn boots create any type the first time something names it, so it is
+# removed here, with whatever mentions it: the enforce boot has no such type.
+s = re.sub(r'# === Rules for type no_such_t =+\n.*?(?=^# === Rules for type |\Z)', '', s, flags=re.S | re.M)
+s = re.sub(r'(?<=[:,])no_such_t,|,no_such_t(?=\s|$)', '', s, flags=re.M)
+s = '\n'.join(l for l in s.split('\n') if 'no_such_t' not in l)
 # The daemon needs no way into another process: it finds processes by the world-readable name in /proc and owner of their
 # directory, and schedules them with the scheduler calls. Whatever the learn run saw, it gets no cross-process memory read.
 def strip(m):
@@ -250,7 +263,7 @@ for line in sys.stdin:
     m = re.match(r"FINDING (\S+)\s*(.*)$", line.strip())
     if m: f[m.group(1)] = set(m.group(2).split()); raw[m.group(1)] = m.group(2)
 need = ("server-live", "policy-alone", "widened-policy-alone", "launcher", "edu-live",
-        "A-stale-rc", "A-stale-ran", "A-stale-msg", "A-fresh-rc", "A-fresh-pass", "A-nostamp-rc", "A-nostamp-ran", "A-nostamp-msg", "B-nostamp-rc", "B-nostamp-ran", "B-nostamp-msg", "A-regen-pass", "A-regen-attached",
+        "A-stale-rc", "A-stale-ran", "A-stale-msg", "A-fresh-rc", "A-fresh-pass", "A-child-type", "B-child-type", "A-badtype-rc", "A-badtype-ran", "A-badtype-msg", "A-badtype-diag", "ref-edu-type", "ref-launch-type", "ref-srv-type", "A-nostamp-rc", "A-nostamp-ran", "A-nostamp-msg", "B-nostamp-rc", "B-nostamp-ran", "B-nostamp-msg", "A-regen-pass", "A-regen-attached",
         "B-edu-live", "B-server-live", "B-stale-rc", "B-stale-ran", "B-stale-msg", "B-fresh-rc", "B-fresh-pass", "B-regen-pass", "B-regen-attached")
 miss = [k for k in need if k not in f]
 if miss:
@@ -268,8 +281,13 @@ def check(name, ok, why=""):
     bad += 0 if ok else 1
 one = lambda k: next(iter(f[k])) if len(f[k]) == 1 else None
 # the shifted boot, edu after the server: a stamp from the quiet boot is refused, a regenerated stamp and policy work
+print("SECURE info: type id of the launched edu driver %s, of edu run under edu_drv_t %s, under the launcher type o4_launch_t %s; launched server %s, server run under qcel_drv_t %s" % (raw["A-child-type"], raw["ref-edu-type"], raw["ref-launch-type"], raw["B-child-type"], raw["ref-srv-type"]))
 check("launcher-refuses-edu-with-a-stale-stamp", one("A-stale-rc") == "125" and one("A-stale-ran") == "0" and one("A-stale-msg") == "1", "rc %s, driver output lines %s" % (fmt(f["A-stale-rc"]), fmt(f["A-stale-ran"])))
 check("launcher-starts-edu-with-the-regenerated-stamp", one("A-fresh-rc") == "0" and one("A-fresh-pass") == "1")
+check("launched-edu-driver-runs-as-its-own-type-not-the-launchers", one("A-child-type") == one("ref-edu-type") and one("A-child-type") != one("ref-launch-type"), "type id %s; its own is %s, the launcher type %s" % (raw["A-child-type"], raw["ref-edu-type"], raw["ref-launch-type"]))
+check("launched-server-runs-as-its-own-type-not-the-launchers", one("B-child-type") == one("ref-srv-type") and one("B-child-type") != one("ref-launch-type"), "type id %s; its own is %s, the launcher type %s" % (raw["B-child-type"], raw["ref-srv-type"], raw["ref-launch-type"]))
+print("SECURE info: the launcher on a type that does not exist said: %s" % raw["A-badtype-diag"])
+check("launcher-refuses-a-type-it-cannot-set", one("A-badtype-rc") == "125" and one("A-badtype-ran") == "0" and one("A-badtype-msg") == "1", "rc %s, driver lines %s" % (fmt(f["A-badtype-rc"]), fmt(f["A-badtype-ran"])))
 check("launcher-refuses-edu-with-no-stamp-named", one("A-nostamp-rc") == "125" and one("A-nostamp-ran") == "0" and one("A-nostamp-msg") == "1", "rc %s, driver output lines %s" % (fmt(f["A-nostamp-rc"]), fmt(f["A-nostamp-ran"])))
 check("launcher-refuses-the-server-with-no-stamp-named", one("B-nostamp-rc") == "125" and one("B-nostamp-ran") == "0" and one("B-nostamp-msg") == "1", "rc %s, driver output lines %s" % (fmt(f["B-nostamp-rc"]), fmt(f["B-nostamp-ran"])))
 check("regenerated-edu-policy-works-in-the-shifted-boot", one("A-regen-pass") == "1")

@@ -53,7 +53,7 @@ for bin in ${EXTRA_IFS_BINS:-}; do
 done
 # The second driver (examples/edu): a resource manager for the edu device, on the same device-neutral library as the server
 qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 \
-    -o "$vm/bin/edu-drv" "$here/../../examples/edu/edu_drv.c" "$here"/../../confine/qnx/corral_{pci,irq,dma,log,window}.c -lpci -lslog2 -lsmmu
+    -o "$vm/bin/edu-drv" "$here/../../examples/edu/edu_drv.c" "$here"/../../confine/qnx/corral_{pci,irq,dma,log,window}.c -lpci -lslog2 -lsmmu -lsecpol
 echo "[perms=0755] edu-drv=$vm/bin/edu-drv" >> "$vm/local/snippets/ifs_files.custom.tests"
 echo "[perms=0644] edu.manifest=$here/../../examples/edu/edu.manifest" >> "$vm/local/snippets/ifs_files.custom.tests"
 echo "[perms=0755] o4_edu.sh=$here/../../tests/target/o4_edu.sh" >> "$vm/local/snippets/ifs_files.custom.tests"
@@ -65,7 +65,7 @@ repo="$here/../.."
 for variant in "-DQCEL_TEST_HOOKS qcel-confine" "-DQCEL_PROD qcel-confine-prod"; do
     qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 ${variant% *} \
         -o "$vm/bin/${variant#* }" "$repo/confine/qnx/main.c" "$repo/confine/qnx/launch.c" \
-        "$repo/confine/manifest.c" "$repo/confine/plan.c" "$repo/confine/facts.c" "$repo/confine/mcfg.c" "$repo/confine/stamp.c" "$repo/confine/sha256.c" -lpci
+        "$repo/confine/manifest.c" "$repo/confine/plan.c" "$repo/confine/facts.c" "$repo/confine/mcfg.c" "$repo/confine/stamp.c" "$repo/confine/sha256.c" -lpci -lsecpol
     echo "[perms=0755] ${variant#* }=$vm/bin/${variant#* }" >> "$vm/local/snippets/ifs_files.custom.tests"
 done
 # The Asio example (N5). Asio is fetched at build time with a pinned checksum, never vendored; QNX's headers lack SA_RESTART, which

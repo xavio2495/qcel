@@ -2,6 +2,8 @@
 #include <errno.h>
 #include <inttypes.h>
 #include <signal.h>
+#include <stdio.h>
+#include <secpol/secpol.h>
 #include <spawn.h>
 #include <stdlib.h>
 #include <string.h>
@@ -280,7 +282,26 @@ static void flush_pending(pid_t pid)
     if (sig) { pending = 0; kill(pid, sig); }
 }
 
-int qcel_launch(const qcel_plan *p, char *const argv[])
+/* Sets the type the child will have, and checks that it took. Under a policy the call can answer 0 for a name that is not a type while
+   leaving the attribute without one, and the child would then keep the launcher's own type: so the attribute is read back, and a launch
+   without a real type in it is refused. With no policy in force (the launcher itself has no type) the call is documented to do nothing. */
+static int set_driver_type(posix_spawnattr_t *at, const char *type)
+{
+    uint32_t mine = secpol_type_id(), got = SECPOL_INVALID_TYPE;
+    int set = secpol_posix_spawnattr_settypeid(NULL, at, type, SECPOL_TYPE_NAME);
+    int have = posix_spawnattr_gettypeid(at, &got) == 0;
+    int enforcing = mine != 0 && mine != SECPOL_INVALID_TYPE;
+    fprintf(stderr, "qcel-confine: driver type %s: set %d, read back %s id %u; launcher type id %u%s\n", type, set, have ? "yes" : "no", (unsigned)got,
+            (unsigned)mine, enforcing ? "" : " (no policy in force)");
+    if (set != 0) return -1;
+    if (!enforcing) return 0;
+    return have && got != SECPOL_INVALID_TYPE ? 0 : -1;
+}
+
+/* The driver is started as the type its manifest names, not as whatever type the launcher itself holds (a child keeps its parent's type
+   unless it is told otherwise, and the launcher's is wider). With no policy in force the call is a no-op and the child is unconfined by
+   type anyway; with one, a type that cannot be set stops the launch. */
+int qcel_launch(const qcel_plan *p, const char *secpol_type, char *const argv[])
 {
     posix_spawnattr_t at;
     struct sigaction sa;
@@ -296,6 +317,10 @@ int qcel_launch(const qcel_plan *p, char *const argv[])
 
     if (posix_spawnattr_init(&at) || (rc = posix_spawnattr_setxflags(&at, POSIX_SPAWN_HOLD)) != 0) {
         say("spawn attributes", errno);
+        return QCEL_LAUNCH_FAILED;
+    }
+    if (secpol_type && secpol_type[0] && set_driver_type(&at, secpol_type) != 0) {
+        fprintf(stderr, "qcel-confine: cannot start the driver as security type %s: refusing\n", secpol_type);
         return QCEL_LAUNCH_FAILED;
     }
     if ((rc = posix_spawn(&pid, argv[0], NULL, &at, argv, environ)) != 0) {
