@@ -88,7 +88,7 @@ check g6-refused-by-admission "! echo balanced > $M && st | head -1 | grep -q 'r
 send "fake limit 0"
 
 # G3/G4: scheduling knobs per knob, and the CPU side, with the reason
-/proc/boot/x2_confine_launch hold >/dev/null 2>&1 &
+/proc/boot/x2_confine_launch hold-threads >/dev/null 2>&1 &
 tpid=$!
 on -u 1234 /proc/boot/x2_confine_launch hold >/dev/null 2>&1 &
 opid=$!
@@ -101,7 +101,8 @@ settle
 echo lab > $M
 check g3-priority-applied "st | grep -q 'sched x2_confine_launch priority: applied (prio 25'"
 check g3-priority-in-effect "pidin -p x2_confine_launch | grep -q ' 25r '"
-check g3-other-uid-process-not-managed "st | grep -q 'sched x2_confine_launch priority: applied (prio 25, 1 process)' && [ \"\$(pidin -p x2_confine_launch | grep -c ' 25r ')\" = 1 ]"
+check g3-other-uid-process-not-managed "st | grep -q 'sched x2_confine_launch priority: applied (prio 25, 1 process)' && [ \"\$(pidin -p x2_confine_launch | grep -c ' 25r ')\" = 3 ]"
+check g3-priority-reaches-every-thread "[ \"\$(pidin -p x2_confine_launch | grep -c ' 25r ')\" = 3 ]"
 check g3-runmask-not-applied "st | grep -q 'sched x2_confine_launch runmask: not applied (runmask of another process cannot be changed)'"
 check g4-cpu-not-applied "st | grep -q 'cpu: not applied (no dvfsmgr backend)'"
 settle

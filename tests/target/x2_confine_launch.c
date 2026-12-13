@@ -3,7 +3,7 @@
  *
  *   qcel-confine x2_edu.manifest -- x2_confine_launch probe     what a confined driver can and cannot do
  *   qcel-confine x2_edu.manifest -- x2_confine_launch exit N    exits with N (status propagation)
- *   qcel-confine x2_edu.manifest -- x2_confine_launch hold      prints its pid and waits for SIGTERM
+ *   qcel-confine x2_edu.manifest -- x2_confine_launch hold      prints its pid and waits for SIGTERM (hold-threads: with two more threads)
  *
  * The probe does what a real driver does (attach to its device, enable MSI, read its interrupt, map its
  * BAR, allocate DMA memory), then tries what a confined driver must not be able to do: touch another
@@ -12,6 +12,7 @@
  */
 #include <errno.h>
 #include <inttypes.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -121,6 +122,7 @@ static int probe(void)
 }
 
 static void on_term(int sig) { (void)sig; _exit(0); }
+static void *idle_thread(void *a) { (void)a; for (;;) pause(); return NULL; }
 
 int main(int argc, char **argv)
 {
@@ -132,6 +134,13 @@ int main(int argc, char **argv)
         sigprocmask(SIG_BLOCK, NULL, &cur);
         printf("X2 mask: SIGTERM %s, SIGINT %s\n", sigismember(&cur, SIGTERM) ? "BLOCKED" : "unblocked", sigismember(&cur, SIGINT) ? "BLOCKED" : "unblocked");
         return sigismember(&cur, SIGTERM) || sigismember(&cur, SIGINT);
+    }
+    if (argc == 2 && strcmp(argv[1], "hold-threads") == 0) {   /* hold, with two more threads so a mode's scheduling must reach all three */
+        pthread_t t;
+        signal(SIGTERM, on_term);
+        if (pthread_create(&t, NULL, idle_thread, NULL) || pthread_create(&t, NULL, idle_thread, NULL)) return 2;
+        printf("X2 hold: pid %d\n", (int)getpid());
+        for (;;) pause();
     }
     if (argc == 2 && (strcmp(argv[1], "hold") == 0 || strcmp(argv[1], "wait") == 0)) {
         if (strcmp(argv[1], "wait") == 0) signal(SIGTERM, SIG_DFL); else signal(SIGTERM, on_term);
