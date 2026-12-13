@@ -53,8 +53,7 @@ static iofunc_ocb_t *ocb_calloc(resmgr_context_t *ctp, iofunc_attr_t *attr)
     qcel_ocb *o = calloc(1, sizeof *o);
     (void)attr;
     if (!o) return NULL;
-    if (qcel_ctx_open(srv, &o->slot) != 0) { free(o); return NULL; }
-    qcel_ctx_set_pid(srv, o->slot, ctp->info.pid);
+    if (qcel_ctx_open(srv, ctp->info.pid, &o->slot) != 0) { free(o); return NULL; }
     return &o->base;
 }
 

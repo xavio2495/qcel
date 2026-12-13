@@ -367,6 +367,11 @@ int qcel_subscribe_op(struct qcel_server *s, int slot, rcvid_t rcvid, uint32_t k
         if (s->subs[i].used && s->subs[i].ctx_slot == slot && s->subs[i].kind == kind) { at = i; break; }
         if (!s->subs[i].used && at == QCEL_MAX_SUBS) at = i;
     }
+    if (at != QCEL_MAX_SUBS && !s->subs[at].used && !s->ctx[slot].controller) {   /* a new subscription by anyone but the controller */
+        unsigned used = 0;
+        for (i = 0; i < QCEL_MAX_SUBS; i++) used += s->subs[i].used;
+        if (used + QCEL_SUBS_RESERVED >= QCEL_MAX_SUBS) at = QCEL_MAX_SUBS;   /* the last slot is kept for the controller */
+    }
     if (at == QCEL_MAX_SUBS) rc = ENOSPC;
     else { s->subs[at].used = 1; s->subs[at].ctx_slot = slot; s->subs[at].kind = kind; s->subs[at].ev = ev; s->subs[at].rcvid = rcvid; }
     pthread_mutex_unlock(&s->lock);

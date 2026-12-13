@@ -52,6 +52,7 @@ checks=(
   "h3-stress-3x50-no-honest-kill-open-contexts|/proc/boot/qcel-server & w; /proc/boot/rogue-client stress 50; rc=\$?; slay -f qcel-server; exit \$rc"
   "h3-stress-3x50-no-honest-kill-strict|/proc/boot/qcel-server --manifest /proc/boot/m4_strict.manifest & w; /proc/boot/rogue-client stress 50; rc=\$?; slay -f qcel-server; exit \$rc"
   "x5-iommu-fault-without-dma-error-kills-nobody|/proc/boot/qcel-server 2>/tmp/m4p.log & w; /proc/boot/rogue-client fakefault; rc=\$?; slay -f qcel-server; [ \$rc -eq 0 ] && grep -q 'unattributed DMA fault at 0x1234000' /tmp/m4p.log"
+  "s3-one-process-cannot-take-every-table-slot|/proc/boot/qcel-server --manifest /proc/boot/m8_modes.manifest & w; /proc/boot/s3_limits | tee /tmp/s3.out | grep -q '^S3 result: PASS'; rc=\$?; cat /tmp/s3.out; slay -f qcel-server; exit \$rc"
   "x4-confine-none-runs-with-loud-warning|/proc/boot/qcel-server --manifest /proc/boot/m4_none.manifest --selftest 2000 2>/tmp/m4n.log | grep -q '^SELFTEST PASS' && grep -q 'NOT confined' /tmp/m4n.log"
   "x8-strict-selftest-10000|/proc/boot/qcel-server --manifest /proc/boot/m4_strict.manifest --selftest 10000 | grep -q '^SELFTEST PASS'"
   "m6-prio-client-counts|/proc/boot/qcel-server & w; /proc/boot/prio-client 10 5000 8 & p=\$!; /proc/boot/prio-client 40 5000 8; r1=\$?; wait \$p; r2=\$?; slay -f qcel-server; exit \$((r1|r2))"

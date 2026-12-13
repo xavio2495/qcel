@@ -30,14 +30,38 @@ static void retune(struct qcel_server *s)
 
 /* ---- contexts and buffers ---- */
 
-int qcel_ctx_open(struct qcel_server *s, int *slot)
+/* What one process holds across all of its contexts. Lock held. */
+static unsigned pid_ctxs(const struct qcel_server *s, pid_t pid)
+{
+    unsigned i, n = 0;
+    for (i = 0; i < QCEL_MAX_CTX; i++) if (s->ctx[i].used && s->ctx[i].pid == pid) n++;
+    return n;
+}
+
+static unsigned pid_bufs(const struct qcel_server *s, pid_t pid)
+{
+    unsigned i, n = 0;
+    for (i = 0; i < QCEL_MAX_CTX; i++) if (s->ctx[i].used && s->ctx[i].pid == pid) n += s->ctx[i].nbufs;
+    return n;
+}
+
+static unsigned pid_jobs(const struct qcel_server *s, pid_t pid)
+{
+    unsigned i, n = 0;
+    for (i = 0; i < QCEL_MAX_CTX; i++) if (s->ctx[i].used && s->ctx[i].pid == pid) n += s->ctx[i].njobs;
+    return n;
+}
+
+int qcel_ctx_open(struct qcel_server *s, pid_t pid, int *slot)
 {
     int i, rc = EMFILE;
     pthread_mutex_lock(&s->lock);
+    if (pid_ctxs(s, pid) >= QCEL_PID_MAX_CTX) { pthread_mutex_unlock(&s->lock); return EMFILE; }
     for (i = 0; i < QCEL_MAX_CTX; i++) {
         if (!s->ctx[i].used) {
             memset(&s->ctx[i], 0, sizeof s->ctx[i]);
             s->ctx[i].used = 1;
+            s->ctx[i].pid = pid;
             s->ctx[i].id = qcel_ctx_id_next(&s->next_ctx_id);
             if (!s->ctx[i].id) { s->ctx[i].used = 0; break; }   /* ids used up: refuse, never reuse one */
             *slot = i;
@@ -176,7 +200,7 @@ int qcel_buf_import(struct qcel_server *s, int slot, int client_pid, uint64_t ha
     c = ctx_of(s, slot);
     if (!c || c->closing) { rc = EBADF; goto out; }
     if (c->killed) { rc = ECANCELED; goto out; }
-    if (c->nbufs >= QCEL_CTX_MAX_BUFS) { rc = EMFILE; goto out; }
+    if (c->nbufs >= QCEL_CTX_MAX_BUFS || pid_bufs(s, c->pid) >= QCEL_PID_MAX_BUFS) { rc = EMFILE; goto out; }
     if (size > s->mf.dma_window || s->imported_bytes > s->mf.dma_window - size) { rc = ENOSPC; goto out; }
 
     va = mmap_handle_pid(NULL, (size_t)size, PROT_READ | PROT_WRITE, MAP_SHARED, (shm_handle_t)handle, (pid_t)client_pid, 0);
@@ -291,7 +315,7 @@ int qcel_job_submit(struct qcel_server *s, int slot, int prio, const qcel_submit
     c = ctx_of(s, slot);
     if (!c || c->closing) { rc = EBADF; goto out; }
     if (c->killed) { rc = ECANCELED; goto out; }
-    if (c->njobs >= QCEL_CTX_MAX_JOBS) { rc = EAGAIN; goto out; }
+    if (c->njobs >= QCEL_CTX_MAX_JOBS || pid_jobs(s, c->pid) >= QCEL_PID_MAX_JOBS) { rc = EAGAIN; goto out; }
     for (i = 0; i < QCEL_MAX_JOBS; i++) if (s->jobs[i].state == J_FREE) { j = &s->jobs[i]; break; }
     if (!j) { rc = EAGAIN; goto out; }
 
@@ -663,13 +687,6 @@ int qcel_ctx_kill(struct qcel_server *s, int slot)
     rc = qcel_ctx_kill_locked(s, slot);
     pthread_mutex_unlock(&s->lock);
     return rc;
-}
-
-void qcel_ctx_set_pid(struct qcel_server *s, int slot, pid_t pid)
-{
-    pthread_mutex_lock(&s->lock);
-    if (ctx_of(s, slot)) s->ctx[slot].pid = pid;
-    pthread_mutex_unlock(&s->lock);
 }
 
 void qcel_stats_fill(struct qcel_server *s, qcel_stats_t *out)
