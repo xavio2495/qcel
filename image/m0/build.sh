@@ -56,11 +56,13 @@ qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-stron
 echo "[perms=0755] edu-drv=$vm/bin/edu-drv" >> "$vm/local/snippets/ifs_files.custom.tests"
 echo "[perms=0644] edu.manifest=$here/../../examples/edu/edu.manifest" >> "$vm/local/snippets/ifs_files.custom.tests"
 echo "[perms=0755] o4_edu.sh=$here/../../tests/target/o4_edu.sh" >> "$vm/local/snippets/ifs_files.custom.tests"
+echo "[perms=0755] o4_stamp.sh=$here/../../tests/target/o4_stamp.sh" >> "$vm/local/snippets/ifs_files.custom.tests"
+echo "[perms=0755] mkstamps.sh=$here/../../tests/target/mkstamps.sh" >> "$vm/local/snippets/ifs_files.custom.tests"
 # The qcel-confine launcher (manifest, plan and facts parsers are shared with the host build)
 repo="$here/../.."
 qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 \
     -o "$vm/bin/qcel-confine" "$repo/confine/qnx/main.c" "$repo/confine/qnx/launch.c" \
-    "$repo/confine/manifest.c" "$repo/confine/plan.c" "$repo/confine/facts.c" "$repo/confine/mcfg.c" -lpci
+    "$repo/confine/manifest.c" "$repo/confine/plan.c" "$repo/confine/facts.c" "$repo/confine/mcfg.c" "$repo/confine/stamp.c" "$repo/confine/sha256.c" -lpci
 echo "[perms=0755] qcel-confine=$vm/bin/qcel-confine" >> "$vm/local/snippets/ifs_files.custom.tests"
 # The Asio example (N5). Asio is fetched at build time with a pinned checksum, never vendored; QNX's headers lack SA_RESTART, which
 # Asio's signal_set names, so it is defined away (this program uses no signals). libqcel is built as C and linked into the C++ program.

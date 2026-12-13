@@ -1,7 +1,8 @@
 #!/bin/ksh
 # O4 on target: a second, non-accelerator driver under qcel-confine with its OWN manifest (examples/edu/edu.manifest), with no
 # change to the launcher or its manifest parser. Counts and statuses only. Prints "O4 <check>: PASS|FAIL".
-C="/proc/boot/qcel-confine /proc/boot/edu.manifest --"
+ksh /proc/boot/mkstamps.sh /tmp/o4stamps edu || echo "O4 stamps: FAIL"
+C="/proc/boot/qcel-confine /tmp/o4stamps/edu.manifest --"
 D=/dev/edu0
 fails=0
 check() { name=$1; shift; if eval "$@" >/dev/null 2>&1; then echo "O4 $name: PASS"; else echo "O4 $name: FAIL"; fails=$((fails+1)); fi; }

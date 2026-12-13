@@ -52,6 +52,7 @@ typedef struct {
     uint8_t n_modes;
 
     char secpol_type[QCEL_MF_NAME_LEN];
+    char stamp[QCEL_MF_PATH_LEN]; /* the facts stamp the launcher checks before it starts the driver; "" = no check */
     char controller_type[QCEL_MF_NAME_LEN]; /* secpol type allowed to call the controller commands; "" = none */
     uint8_t has_controller_uid;
     uint32_t controller_uid;  /* used when no security policy gives clients a type */
