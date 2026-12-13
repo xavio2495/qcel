@@ -1,3 +1,5 @@
+#define _POSIX_C_SOURCE 200809L   /* O_NOFOLLOW, fchmod, openat under a strict -std=c99 host build */
+#define _XOPEN_SOURCE 700
 /*
  * qcel-confine: starts a driver with only the abilities its manifest derives.
  *   qcel-confine <manifest> -- <driver> [args...]    confine and run (QNX target)

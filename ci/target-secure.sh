@@ -25,9 +25,7 @@ work=$(mktemp -d)
 export QEMU_BIN=$QEMU_SIMNPU QEMU_EXTRA="-device simnpu"
 ECAM=0xb0000000   # QEMU q35 MCFG base (read from the ACPI MCFG table)
 
-gcc -std=c99 -Wall -Wextra -Werror -O2 -o "$work/fragment" "$root/ci/secpol_fragment.c" "$root"/confine/*.c || exit 2
-# the second driver's policy comes from the launcher's own generator, from its manifest and the facts the device reported
-gcc -std=c99 -Wall -Wextra -Werror -O2 -o "$work/confine-host" "$root/confine/qnx/main.c" "$root"/confine/*.c || exit 2
+"$root/ci/host-tools.sh" "$work" || { echo "SECURE result: FAIL (the host tools do not build)"; exit 2; }
 
 # Stamped manifests of both drivers, as the launcher will see them. The learn image carries placeholder stamps (the launcher refuses
 # them there, which is fine: what the drivers need is learned from the unstamped runs); the enforce image carries the real ones.

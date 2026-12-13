@@ -12,6 +12,7 @@ bad() { printf 'FAIL: %s\n' "$1"; fail=1; }
 
 step "build + tests (gcc)";   make -s clean >/dev/null; make -s test CC=gcc   || bad "tests (gcc)"
 step "build + tests (clang)"; make -s clean >/dev/null; make -s test CC=clang || bad "tests (clang)"
+step "secure-suite host tools (the same build the secure suite runs)"; d=$(mktemp -d); ci/host-tools.sh "$d" || bad "host tools"; rm -rf "$d"
 step "ASan + UBSan";          make -s sanitize || bad "sanitize"
 if [ "${1:-}" != fast ]; then step "fuzz smoke"; make -s fuzz-smoke >/dev/null 2>&1 || bad "fuzz-smoke"; fi
 step "Asio adapter (pinned, checksum-verified standalone Asio; needs network once)"; make -s asio-test || bad "asio-test"
