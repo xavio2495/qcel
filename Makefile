@@ -28,6 +28,21 @@ build/qcel-casefile: tools/qcel-casefile.c core/casefile.c core/modes_core.c cor
 SIGN_BIN += build/qcel-casefile
 endif
 
+# Asio adapter, tested against a simulated device with the pinned, checksum-verified standalone Asio (needs network once)
+asio-test:
+	@inc=$$(third_party/fetch.sh asio 2>/dev/null) || { echo "asio-test: SKIPPED (Asio could not be fetched and verified; needs network once)"; exit 0; }; \
+	mkdir -p build; \
+	g++ -std=c++17 -Wall -Wextra -Werror -O2 -pthread -DASIO_STANDALONE -isystem $$inc -o build/test_asio tests/host/test_asio.cpp && build/test_asio
+
+# ggml backend against ggml's CPU path on a toy model, device emulated in software (pinned, checksum-verified ggml built here once)
+GGML_HOST = third_party/.cache/ggml-host
+ggml-test:
+	@src=$$(third_party/fetch.sh ggml 2>/dev/null) && command -v cmake >/dev/null && command -v ninja >/dev/null || { echo "ggml-test: SKIPPED (needs network once, cmake and ninja)"; exit 0; }; \
+	cmake -S $$src -B $(GGML_HOST) -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_BUILD_TESTS=OFF -DGGML_BUILD_EXAMPLES=OFF >/dev/null && \
+	ninja -C $(GGML_HOST) ggml >/dev/null && mkdir -p build && \
+	g++ -std=c++17 -Wall -Wextra -Werror -O2 -pthread -I$$src/include -I$$src/src -Ilib/ggml -o build/test_ggml tests/host/test_ggml.cpp lib/ggml/qcel_ggml.cpp \
+	    $(GGML_HOST)/src/libggml.a $(GGML_HOST)/src/libggml-cpu.a $(GGML_HOST)/src/libggml-base.a -lm -ldl && build/test_ggml
+
 cli-test: build/qcel-confine-host build/qcel-tune $(SIGN_BIN)
 	@build/qcel-confine-host --secpol tests/host/golden/edu.manifest --facts tests/host/golden/facts_edu.txt | diff - tests/host/golden/secpol_edu.txt
 	@echo "cli: ok (--secpol matches golden)"
@@ -88,4 +103,4 @@ cppcheck:
 clean:
 	rm -rf build
 
-.PHONY: ossl-test cli-test fuzz-long fuzz-smoke sanitize test cppcheck clean
+.PHONY: ggml-test asio-test ossl-test cli-test fuzz-long fuzz-smoke sanitize test cppcheck clean

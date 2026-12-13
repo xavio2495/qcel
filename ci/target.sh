@@ -66,6 +66,8 @@ checks=(
   "m8-thermal-pulse-per-edge|/proc/boot/qcel-server --manifest /proc/boot/m8_modes.manifest & sleep 2; /proc/boot/m8_thermal; rc=\$?; slay -f qcel-server; exit \$rc"
   "b8-tuner-finds-planted-optimum-on-device|/proc/boot/qcel-server --manifest /proc/boot/m8_modes.manifest & sleep 2; /proc/boot/qcel-tune --device --mode lab --pref cool --contract ctl:ctl_t:50:1000:700:2000 --clk 1,2,4 --depth 1,2,4 --max 50000,100000,200000,400000 --batch-ns 0,100000,400000 2>/tmp/t.err >/tmp/t.out; grep -q 'clk_div 4, queue_depth 1' /tmp/t.err && grep -q 'max_job_cycles = 50000' /tmp/t.out && grep -q 'batch_window = \"400000ns\"' /tmp/t.out && grep -q ' 0 deadline misses' /tmp/t.err; rc=\$?; slay -f qcel-server; exit \$rc"
   "n7-casefile-from-a-real-run|ksh /proc/boot/n7_casefile.sh | tee /tmp/n7.out | grep -q '^N7 result: PASS'"
+  "n5-asio-n-jobs-n-completions-once|/proc/boot/qcel-server & sleep 2; /proc/boot/n5_asio | tee /tmp/n5.out | grep -q '^N5 asio: PASS'; rc=\$?; slay -f qcel-server; exit \$rc"
+  "n3-ggml-toy-model-matmuls-offloaded|/proc/boot/qcel-server --manifest /proc/boot/m8_modes.manifest & sleep 2; /proc/boot/n3_ggml | tee /tmp/n3.out | grep -q '^N3 ggml: PASS'; rc=\$?; slay -f qcel-server; exit \$rc"
   "m5-priority-10-vs-40-bound|/proc/boot/qcel-server & sleep 2; /proc/boot/m3_load 10000 10 8 wait low & p=\$!; /proc/boot/m3_load 10000 40 8 wait high; r1=\$?; wait \$p; r2=\$?; slay -f qcel-server; exit \$((r1|r2))"
   "x2-msi-vectors-stable|/proc/boot/x2_msi_stability detach"
   "x2-ranges-single-call|/proc/boot/x2_ranges"

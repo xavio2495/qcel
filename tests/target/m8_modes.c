@@ -147,13 +147,16 @@ int main(int argc, char **argv)
         cur = now;
     }
 
-    /* lowering the size cap drops queued jobs that no longer fit, with their own status */
+    /* lowering the size cap drops queued jobs that no longer fit, with their own status. The jobs are held in a long batch
+       window so they are still queued when the cap changes, whatever the speed of the device. */
     {
         struct qbuf gi, gw, go;
         qcel_submit_t r[24];
         qcel_wait_t w;
         unsigned i, shed = 0, ran = 0;
         if (qbuf_new(fd, &gi, 65536) || qbuf_new(fd, &gw, 65536) || qbuf_new(fd, &go, 65536)) return 2;
+        cfg = cur.cfg; cfg.batch_window_ns = 300000000ull;
+        if (qcel_config_set(fd, &cfg, &now)) { printf("M8 setup: cannot set the batch window\n"); return 2; }
         for (i = 0; i < 24; i++) {
             memset(&r[i], 0, sizeof r[i]);
             r[i].op = QCEL_OP_GEMM_INT8;
@@ -161,17 +164,16 @@ int main(int argc, char **argv)
             r[i].dims[0] = r[i].dims[1] = r[i].dims[2] = 256;
             if (qcel_submit(fd, &r[i])) { printf("M8 setup: gemm submit\n"); return 2; }
         }
-        cfg = cur.cfg; cfg.max_job_cycles = 100000;
+        cfg.max_job_cycles = 100000; /* the window is kept, so nothing has been fed to the device yet */
         rc = qcel_config_set(fd, &cfg, &now);
         for (i = 0; i < 24; i++) {
             if (wait_bounded(fd, r[i].job_id, &w)) { shed = 9999; break; }
             if (w.status == QCEL_E_SHED) shed++; else if (w.status == QCEL_E_OK) ran++;
         }
         snprintf(msg, sizeof msg, "%u dropped with QCEL_E_SHED, %u ran", shed, ran);
-        report("lower-cap-drops-queued-oversize-jobs", rc == 0 && shed > 0 && shed + ran == 24, msg);
+        report("lower-cap-drops-queued-oversize-jobs", rc == 0 && shed == 24 && ran == 0, msg);
         rc = qcel_config_set(fd, &cur.cfg, &now);
         report("cap-restored", rc == 0, "");
-        r[0].job_id = 0;
     }
 
     /* the batch window holds a job (state, not time) */

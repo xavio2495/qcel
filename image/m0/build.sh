@@ -51,6 +51,26 @@ qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-stron
     -o "$vm/bin/qcel-confine" "$repo/confine/qnx/main.c" "$repo/confine/qnx/launch.c" \
     "$repo/confine/manifest.c" "$repo/confine/plan.c" "$repo/confine/facts.c" "$repo/confine/mcfg.c" -lpci
 echo "[perms=0755] qcel-confine=$vm/bin/qcel-confine" >> "$vm/local/snippets/ifs_files.custom.tests"
+# The Asio example (N5). Asio is fetched at build time with a pinned checksum, never vendored; QNX's headers lack SA_RESTART, which
+# Asio's signal_set names, so it is defined away (this program uses no signals). libqcel is built as C and linked into the C++ program.
+asio_inc=$("$repo/third_party/fetch.sh" asio)
+qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -c -x c -o "$vm/bin/libqcel.o" "$repo/lib/libqcel.c"
+qcc -Vgcc_ntox86_64_gpp -std=gnu++17 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -DASIO_STANDALONE -DSA_RESTART=0 \
+    -isystem "$asio_inc" -o "$vm/bin/n5_asio" "$repo/tests/target/n5_asio.cpp" "$vm/bin/libqcel.o" -lsocket
+echo "[perms=0755] n5_asio=$vm/bin/n5_asio" >> "$vm/local/snippets/ifs_files.custom.tests"
+# The ggml backend example (N3). ggml is fetched with a pinned checksum and built from source for QNX (static, CPU only, no SIMD so its
+# CPU path is the portable one). QNX has no _SC_PHYS_PAGES, which only a memory report uses, so it is defined away.
+ggml_src=$("$repo/third_party/fetch.sh" ggml)
+ggml_b="$repo/third_party/.cache/ggml-qnx-build"
+cmake -S "$ggml_src" -B "$ggml_b" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$repo/third_party/qnx-x86_64.cmake" -DCMAKE_BUILD_TYPE=Release \
+    -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_BUILD_TESTS=OFF -DGGML_BUILD_EXAMPLES=OFF -DGGML_CPU_ALL_VARIANTS=OFF \
+    -DGGML_BACKEND_DL=OFF -DGGML_AVX=OFF -DGGML_AVX2=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF -DGGML_SSE42=OFF \
+    -DCMAKE_CXX_FLAGS="-Vgcc_ntox86_64_gpp -D_SC_PHYS_PAGES=_SC_PAGESIZE" -DCMAKE_C_FLAGS="-Vgcc_ntox86_64" >/dev/null
+ninja -C "$ggml_b" ggml >/dev/null
+qcc -Vgcc_ntox86_64_gpp -std=gnu++17 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 \
+    -isystem "$ggml_src/include" -isystem "$ggml_src/src" -o "$vm/bin/n3_ggml" "$repo/tests/target/n3_ggml.cpp" "$repo/lib/ggml/qcel_ggml.cpp" \
+    "$repo/lib/ggml/qcel_ggml_qnx.cpp" "$vm/bin/libqcel.o" "$ggml_b/src/libggml.a" "$ggml_b/src/libggml-cpu.a" "$ggml_b/src/libggml-base.a" -lsocket
+echo "[perms=0755] n3_ggml=$vm/bin/n3_ggml" >> "$vm/local/snippets/ifs_files.custom.tests"
 # The commissioning tuner (shares the core and the mode-file parser with the host build)
 qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 \
     -o "$vm/bin/qcel-tune" "$repo/tools/qcel-tune.c" "$repo/core/tuner.c" "$repo/core/modes_core.c" "$repo/core/sched.c" \

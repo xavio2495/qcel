@@ -14,6 +14,8 @@ step "build + tests (gcc)";   make -s clean >/dev/null; make -s test CC=gcc   ||
 step "build + tests (clang)"; make -s clean >/dev/null; make -s test CC=clang || bad "tests (clang)"
 step "ASan + UBSan";          make -s sanitize || bad "sanitize"
 if [ "${1:-}" != fast ]; then step "fuzz smoke"; make -s fuzz-smoke >/dev/null 2>&1 || bad "fuzz-smoke"; fi
+step "Asio adapter (pinned, checksum-verified standalone Asio; needs network once)"; make -s asio-test || bad "asio-test"
+step "ggml backend (pinned, checksum-verified ggml; needs network once)"; make -s ggml-test || bad "ggml-test"
 step "cppcheck";              make -s cppcheck >/dev/null 2>&1 || bad "cppcheck"
 make -s clean >/dev/null
 

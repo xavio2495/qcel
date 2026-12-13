@@ -24,3 +24,6 @@ leak-*
 timeout-*
 oom-*
 slow-unit-*
+
+# fetched, checksum-verified third-party sources (never committed)
+third_party/.cache/
