@@ -55,8 +55,12 @@ def main():
             rpcd.wait()
             rpcd = None
 
-    c = console.Console(os.path.join(a.vm, "console.sock"))
-    c.read_until(rb"Startup complete", 300)
+    try:
+        c = console.Console(os.path.join(a.vm, "console.sock"))
+        c.read_until(rb"Startup complete", 300)
+    except (OSError, TimeoutError, ConnectionError) as e:        # the guest never came up: say so, not a traceback
+        print("N4RPC %s phase: the guest did not boot to a console (%s)" % (a.phase, e))
+        return 2
     c.buf = b""
     c.s.sendall(b"\r")
     time.sleep(1)
@@ -81,8 +85,11 @@ def main():
             _, rc = guest("/proc/boot/m3_example")
             check("m3-example-passes-on-simnpu", rc == 0)
             guest("slay -f qcel-server; sleep 2")
-            with open(a.save, "w") as f:
-                f.write("\n".join(re.sub(r"status \d+", "", l) for l in sim_lines) + "\n")
+            if sim_lines:                                     # never leave an empty results file that looks like a result
+                with open(a.save, "w") as f:
+                    f.write("\n".join(re.sub(r"status \d+", "", l) for l in sim_lines) + "\n")
+            else:
+                print("N4RPC sim phase produced no client output")
             print("N4RPC result: %s (%d failed)" % ("PASS" if fails == 0 else "FAIL", fails))
             return 1 if fails else 0
 
@@ -106,10 +113,16 @@ def main():
         check("same-client-passes-on-rpc-accel", any("N4 result: PASS" in l for l in rpc_lines) and rc2 == 0, "%d lines" % len(rpc_lines))
         _, rc = guest("/proc/boot/m3_example")
         check("m3-example-passes-on-rpc-accel", rc == 0)
-        with open(a.compare) as f:
-            sim_lines = [l.strip() for l in f if l.strip()]
+        try:
+            with open(a.compare) as f:
+                sim_lines = [l.strip() for l in f if l.strip()]
+        except OSError:
+            sim_lines = []
         norm = [re.sub(r"status \d+", "", l).strip() for l in rpc_lines]
-        check("both-devices-give-the-same-checks-and-results", norm == sim_lines and len(sim_lines) > 5, "%d vs %d lines" % (len(norm), len(sim_lines)))
+        if not sim_lines:
+            check("both-devices-give-the-same-checks-and-results", False, "the sim phase produced no results to compare with")
+        else:
+            check("both-devices-give-the-same-checks-and-results", norm == sim_lines and len(sim_lines) > 5, "%d vs %d lines" % (len(norm), len(sim_lines)))
         out, _ = guest("cat /tmp/s2.log")
         check("server-says-development-only-and-non-deterministic", "DEVELOPMENT ONLY" in out and "NOT deterministic" in out)
 
