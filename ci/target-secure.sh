@@ -42,6 +42,12 @@ enforce_cmds() {   # args: own BAR, foreign BAR, foreign interrupt
     "on -T edu_drv_t /proc/boot/edu-drv --selftest >/tmp/e1.out 2>&1; grep -q '^EDU result: PASS' /tmp/e1.out; echo \"SECURE edu-driver-selftest-under-its-policy: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"" \
     "on -T edu_drv_t /proc/boot/edu-drv >/tmp/e2.log 2>&1 & sleep 3; echo 'fact 10' > /dev/edu0; cat /dev/edu0 | grep -qx 'fact 3628800'; a=\$?; echo outside > /dev/edu0; cat /dev/edu0 | grep -q '^outside blocked 1 untouched 1'; b=\$?; slay -f edu-drv; echo \"SECURE edu-driver-serves-under-its-policy: \$( [ \$a -eq 0 ] && [ \$b -eq 0 ] && echo PASS || echo FAIL )\"" \
     "on -T edu_drv_t /proc/boot/h5_secpol_probe 0xfea00000 $1 $(( $3 + 2 )) 2>&1 | sed -E 's/^H5 ([a-z-]+): /SECURE edu-probe-\\1: /'" \
+    "on -T qcel_drv_t /proc/boot/qcel-server >/tmp/srv9.log 2>&1 & sleep 3; echo FINDING server-live \$(sed -n 's/.*irq: vector [0-9] (irq \\([0-9]*\\)) served.*/\\1/p' /tmp/srv9.log)" \
+    "on -T edu_drv_t /proc/boot/irq_probe 257 258 259 260 261 262 >/tmp/ip1.out 2>&1; echo FINDING policy-alone \$(sed -n 's/^ATTACHED //p' /tmp/ip1.out)" \
+    "on -T o4_launch_t /proc/boot/irq_probe 257 258 259 260 261 262 >/tmp/ip4.out 2>&1; echo FINDING widened-policy-alone \$(sed -n 's/^ATTACHED //p' /tmp/ip4.out)" \
+    "on -T o4_launch_t /proc/boot/qcel-confine /proc/boot/edu.manifest -- /proc/boot/irq_probe 257 258 259 260 261 262 >/tmp/ip2.out 2>&1; echo FINDING launcher \$(sed -n 's/^ATTACHED //p' /tmp/ip2.out)" \
+    "on -T o4_launch_t /proc/boot/qcel-confine /proc/boot/edu.manifest -- /proc/boot/edu-drv --selftest >/tmp/ip3.out 2>&1; echo FINDING launcher-selftest \$(grep -c '^EDU result: PASS' /tmp/ip3.out); echo FINDING edu-live \$(sed -n 's/.*edu: irq: vector 0 (irq \\([0-9]*\\)) served.*/\\1/p' /tmp/ip3.out)" \
+    "slay -f qcel-server; sleep 1; echo server-stopped" \
     "/proc/boot/x2_confine_launch hold >/dev/null 2>&1 & sleep 1; echo held" \
     "on -T qcel_modes_t /proc/boot/qcel-modes --modes /proc/boot/g_modes.toml --manual-ticks --fake-server 2>/tmp/m.log & sleep 2; echo started" \
     "echo 'tick 30' > /dev/qcel/modes-in; echo lab > /dev/qcel/mode; head -1 /dev/qcel/mode | grep -q 'mode=lab'; echo \"SECURE modes-daemon-serves: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"" \
@@ -94,6 +100,17 @@ if 'type qcel_drv_t;' not in s:
 # (MSI vectors are numbered as they are handed out: in the learn boot the edu driver is given the lowest free number, which is the
 #  number simnpu's server takes when it runs. The policy therefore grants edu that number, and the probe asks for simnpu's SECOND
 #  vector, which the policy does not. The numbers a policy names are those of the boot it was learned in.)
+# The launcher experiment's type (o4_launch_t): what it needed, as learned, but with an interrupt grant that is a SUPERSET of every
+# vector in play (the live ones of both devices): whatever it can attach beyond its own device's live vector is not the policy's doing.
+def widen(m):
+    body = m.group(0)
+    body, n = re.subn(r'^([ \t]*)interrupt(:[0-9,\-]+)?[ \t]*$', r'\1interrupt:257-262', body, flags=re.M)
+    if n == 0:
+        body = re.sub(r'(self:ability \{\n)', r'\1    interrupt:257-262\n', body, count=1)
+    return body
+if not re.search(r'# === Rules for type o4_launch_t', s):
+    print("SECURE launcher-experiment: FAIL (no rules learned for o4_launch_t)"); sys.exit(1)
+s = re.sub(r'# === Rules for type o4_launch_t =+\n.*?(?=^# === Rules for type |\Z)', widen, s, flags=re.S | re.M)
 # The second driver: what it was observed to use while learning, against what the launcher's planner grants it from its manifest.
 # The planner's grant replaces the learned rules; every kind of ability it grants must have been used (nothing unused is granted).
 m = re.search(r'# === Rules for type edu_drv_t =+\n(.*?)(?=^# === Rules for type |\Z)', s, flags=re.S | re.M)
@@ -150,5 +167,35 @@ printf '%s\n' "$out" | grep -E '^(SECURE|H5|LOG) '
 fails=$(printf '%s\n' "$out" | grep -cE '^(SECURE|H5) .*: FAIL')
 n=$(printf '%s\n' "$out" | grep -cE '^(SECURE [a-z0-9-]+|H5 (own|foreign)[a-z-]*): ')
 [ "$n" -eq 23 ] || { reported=1; echo "SECURE harness: FAIL (got $n of 23 checks)"; printf '%s\n' "$out" | tail -25; exit 2; }
+# Interrupt numbers follow allocation order, so a number a policy names can belong to another device in a later boot. What the
+# guest measured while simnpu's server held its vectors, judged here.
+printf '%s\n' "$out" | python3 -I -c '
+import re, sys
+f = {}
+for line in sys.stdin:
+    m = re.match(r"FINDING (\S+)\s*(.*)$", line.strip())
+    if m: f[m.group(1)] = set(m.group(2).split())
+need = ("server-live", "policy-alone", "widened-policy-alone", "launcher", "launcher-selftest", "edu-live")
+miss = [k for k in need if k not in f]
+if miss:
+    print("SECURE interrupt-shift: FAIL (no measurement for %s)" % " ".join(miss)); sys.exit(1)
+sl, pa, wp, la, ls, el = (f[k] for k in need)
+fmt = lambda x: " ".join(sorted(x, key=int)) or "(none)"
+print("SECURE info: simnpu server holds %s; edu_drv_t policy alone can attach %s; the widened policy alone can attach %s" % (fmt(sl), fmt(pa), fmt(wp)))
+print("SECURE info: through the launcher the same widened type can attach %s; the edu driver got vector %s" % (fmt(la), fmt(el)))
+bad = 0
+def check(name, ok, why=""):
+    global bad
+    print("SECURE %s: %s%s" % (name, "PASS" if ok else "FAIL", " " + why if why and not ok else ""))
+    bad += 0 if ok else 1
+check("launcher-grants-only-the-live-vector", la == el and len(el) == 1, "attachable %s, live %s" % (fmt(la), fmt(el)))
+check("launcher-driver-gets-its-own-vector", ls == {"1"} and len(el) == 1)
+check("launcher-cannot-attach-the-servers-vectors", not (la & sl), "reachable %s" % fmt(la & sl))
+check("the-widened-policy-alone-does-reach-them", bool(wp & sl), "the experiment is meaningful only if the policy alone would allow them")
+sys.exit(1 if bad else 0)
+' > "$work/shift.txt"; shift_rc=$?
+cat "$work/shift.txt"
+fails=$(( fails + $(grep -c '^SECURE .*: FAIL' "$work/shift.txt") ))
+[ "$shift_rc" -ne 0 ] && [ "$(grep -c '^SECURE .*: FAIL' "$work/shift.txt")" -eq 0 ] && fails=$(( fails + 1 ))
 reported=1; echo "SECURE result: $([ "$fails" -eq 0 ] && echo PASS || echo FAIL) ($fails failed)"
 [ "$fails" -eq 0 ]
