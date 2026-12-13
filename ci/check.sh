@@ -17,6 +17,9 @@ if [ "${1:-}" != fast ]; then step "fuzz smoke"; make -s fuzz-smoke >/dev/null 2
 step "cppcheck";              make -s cppcheck >/dev/null 2>&1 || bad "cppcheck"
 make -s clean >/dev/null
 
+# The Flipper bridge's logic on recorded transcripts (needs Windows PowerShell or pwsh; says so and skips without)
+step "flipper bridge";        tests/host/flipper_bridge_test.sh | grep -E "FAIL|result|skipped"; [ "${PIPESTATUS[0]}" = 0 ] || bad "flipper bridge"
+
 # X3: the golden secpol fragment must compile with the SDP's policy compiler (local only: needs the SDP)
 if command -v secpolcompile >/dev/null 2>&1; then
   step "X3 golden secpol compiles"
