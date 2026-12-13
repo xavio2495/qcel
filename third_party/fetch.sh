@@ -7,7 +7,8 @@
 #
 # Asio 1.30.2, Boost Software License 1.0 (https://www.boost.org/LICENSE_1_0.txt), copyright Christopher M. Kohlhoff.
 # It is header-only; qcel's adapter in lib/asio only includes it, and the licence travels with the downloaded tree.
-# ggml 1.2.0, MIT licence (copyright the ggml authors); built from source as a static library, never vendored.
+# ggml 1.2.0, MIT licence (copyright the ggml authors); built from source as a static library, never vendored. The pin is trust-on-first-use:
+# the checksum was taken from GitHub's tag archive when first fetched, so it guards against later change, not against a bad first download.
 set -euo pipefail
 what=${1:-}
 root=$(cd "$(dirname "$0")/.." && pwd)
