@@ -57,6 +57,7 @@ echo "[perms=0755] edu-drv=$vm/bin/edu-drv" >> "$vm/local/snippets/ifs_files.cus
 echo "[perms=0644] edu.manifest=$here/../../examples/edu/edu.manifest" >> "$vm/local/snippets/ifs_files.custom.tests"
 echo "[perms=0755] o4_edu.sh=$here/../../tests/target/o4_edu.sh" >> "$vm/local/snippets/ifs_files.custom.tests"
 echo "[perms=0755] o4_stamp.sh=$here/../../tests/target/o4_stamp.sh" >> "$vm/local/snippets/ifs_files.custom.tests"
+echo "[perms=0755] mkstamps.sh=$here/../../tests/target/mkstamps.sh" >> "$vm/local/snippets/ifs_files.custom.tests"
 # The qcel-confine launcher (manifest, plan and facts parsers are shared with the host build)
 repo="$here/../.."
 qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 \

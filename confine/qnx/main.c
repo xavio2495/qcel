@@ -7,7 +7,10 @@
  *   qcel-confine --write-stamp <manifest> <out>        write the stamp of the device's LIVE facts (QNX target)
  *   qcel-confine --verify-stamp <manifest> --facts <file> <stamp>
  *                                                    check a stamp against facts (any host): exit 0, or 125 with the reason
- * A manifest that names a stamp ([security] stamp) is launched only if the device's live facts give exactly that stamp.
+ * A manifest that names a security type must also name a stamp ([security] stamp), and is launched only if the device's live facts
+ * give exactly that stamp: no stamp, no launch. (A launch with the check silently skipped would be the stale-grant hole again.)
+ *   qcel-confine --launch-check <manifest> --facts <file>
+ *                                                    everything the launcher decides before it spawns, on given facts (any host)
  */
 #include <errno.h>
 #include <inttypes.h>
@@ -16,11 +19,9 @@
 #include <string.h>
 #include "../facts.h"
 #include "../stamp.h"
-#ifdef __QNXNTO__
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#endif
 #ifdef __QNXNTO__
 #include "launch.h"
 #endif
@@ -58,6 +59,33 @@ static int make_plan(const qcel_manifest *m, const qcel_pci_facts *f, qcel_plan 
     return rc;
 }
 
+/* Writes a file so that a reader never sees half of it and nothing is followed: a temporary name in the same directory, created
+   exclusively without following links, mode 0644 whatever the umask, written in full, synced, then renamed over the target. */
+static int write_atomic(const char *path, const char *data, size_t n)
+{
+    char tmp[512];
+    int fd;
+    size_t off = 0;
+
+    if (snprintf(tmp, sizeof tmp, "%s.tmp.%ld", path, (long)getpid()) >= (int)sizeof tmp) return -1;
+    fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644);
+    if (fd < 0) return -1;
+    if (fchmod(fd, 0644) != 0) goto bad;
+    while (off < n) {
+        ssize_t w = write(fd, data + off, n - off);
+        if (w <= 0) goto bad;
+        off += (size_t)w;
+    }
+    if (fsync(fd) != 0) goto bad;
+    if (close(fd) != 0) { fd = -1; goto bad; }
+    if (rename(tmp, path) != 0) { (void)unlink(tmp); return -1; }
+    return 0;
+bad:
+    if (fd >= 0) close(fd);
+    (void)unlink(tmp);
+    return -1;
+}
+
 /* The refusal when the live facts are not the ones the policy was generated from. Exit status 125, like every launch refusal. */
 static int stale(const char *why)
 {
@@ -65,7 +93,9 @@ static int stale(const char *why)
     return QCEL_STAMP_REFUSED;
 }
 
-/* Compares the stamp file with the stamp of this plan. The file is hostile input: bounded, strict, digest-checked (see stamp.h). */
+/* Compares the stamp file with the stamp of this plan. The file is hostile input: bounded, strict, digest-checked (see stamp.h).
+   On the target the stamp is also a trust anchor, so it and the directory that holds it must be root's and nobody else's to change:
+   otherwise a root-owned file could be swapped by a rename in a directory others can write. */
 static int check_stamp(const qcel_manifest *m, const qcel_plan *p, const char *path)
 {
     static char live[QCEL_STAMP_MAX + 1], stored[QCEL_STAMP_MAX + 2];
@@ -73,11 +103,19 @@ static int check_stamp(const qcel_manifest *m, const qcel_plan *p, const char *p
     int rc;
 #ifdef __QNXNTO__
     struct stat st;
-    int fd = open(path, O_RDONLY | O_NOFOLLOW);
+    char dir[QCEL_MF_PATH_LEN + 1];
+    const char *slash = strrchr(path, '/');
+    int dfd, fd;
     ssize_t r;
 
-    if (fd < 0) { char w[160]; snprintf(w, sizeof w, "stamp %s: %s", path, strerror(errno)); return stale(w); }
-    /* the stamp is a trust anchor: a regular file only root can write, or it proves nothing */
+    if (!slash || slash == path || (size_t)(slash - path) >= sizeof dir) return stale("the stamp path has no usable directory");
+    memcpy(dir, path, (size_t)(slash - path)); dir[slash - path] = '\0';
+    dfd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    if (dfd < 0) { char w[200]; snprintf(w, sizeof w, "stamp directory %s: %s", dir, strerror(errno)); return stale(w); }
+    if (fstat(dfd, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != 0 || (st.st_mode & 022)) { close(dfd); return stale("the stamp's directory is not root-owned and closed to others"); }
+    fd = openat(dfd, slash + 1, O_RDONLY | O_NOFOLLOW);
+    close(dfd);
+    if (fd < 0) { char w[200]; snprintf(w, sizeof w, "stamp %s: %s", path, strerror(errno)); return stale(w); }
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != 0 || (st.st_mode & 022)) { close(fd); return stale("the stamp is not a root-owned file others cannot write"); }
     while ((r = read(fd, stored + n, sizeof stored - n)) > 0 && n < sizeof stored) n += (size_t)r;
     close(fd);
@@ -92,6 +130,20 @@ static int check_stamp(const qcel_manifest *m, const qcel_plan *p, const char *p
     stored[n < sizeof stored ? n : sizeof stored - 1] = '\0';
     rc = qcel_stamp_check(stored, n, live);
     return rc == QCEL_STAMP_OK ? 0 : stale(qcel_stamp_why(rc));
+}
+
+/* Everything the launcher decides before it spawns anything. A manifest that names a security type but no stamp is refused: skipping the
+   check for want of a stamp would leave exactly the stale grant the stamp exists to catch. */
+static int preflight(const qcel_manifest *m, const qcel_plan *p)
+{
+    if (!m->stamp[0]) {
+        if (m->secpol_type[0]) {
+            fprintf(stderr, "qcel-confine: this manifest runs under a policy type but names no facts stamp ([security] stamp): refusing\n");
+            return QCEL_STAMP_REFUSED;
+        }
+        return 0;
+    }
+    return check_stamp(m, p, m->stamp);
 }
 
 static void print_plan(const qcel_plan *p)
@@ -126,14 +178,26 @@ int main(int argc, char **argv)
         fputs(out, stdout);
         if (argc == 7) {
             static char st[QCEL_STAMP_MAX + 1];
-            FILE *sf;
             int sn = qcel_stamp_render(&m, &p, st, sizeof st);
-            if (sn < 0 || !(sf = fopen(argv[6], "wb")) || fwrite(st, 1, (size_t)sn, sf) != (size_t)sn || fclose(sf) != 0) {
+            if (sn < 0 || write_atomic(argv[6], st, (size_t)sn) != 0) {
                 fprintf(stderr, "qcel-confine: cannot write the stamp %s\n", argv[6]);
                 return 2;
             }
         }
         return 0;
+    }
+    if (argc == 5 && !strcmp(argv[1], "--launch-check") && !strcmp(argv[3], "--facts")) {
+        size_t n;
+        unsigned line = 0;
+        char *b;
+        int rc;
+        if (load_manifest(argv[2], &m)) return 2;
+        if (!(b = slurp(argv[4], QCEL_FACTS_MAX_FILE, &n))) return 2;
+        rc = qcel_facts_parse(b, n, &f, &line);
+        free(b);
+        if (rc) { fprintf(stderr, "qcel-confine: %s: facts error %d at line %u\n", argv[4], rc, line); return 2; }
+        if (make_plan(&m, &f, &p)) return 2;
+        return preflight(&m, &p);
     }
     if (argc == 6 && !strcmp(argv[1], "--verify-stamp") && !strcmp(argv[3], "--facts")) {
         size_t n;
@@ -151,11 +215,10 @@ int main(int argc, char **argv)
 #ifdef __QNXNTO__
     if (argc == 4 && !strcmp(argv[1], "--write-stamp")) {
         static char st[QCEL_STAMP_MAX + 1];
-        FILE *sf;
         int sn;
         if (load_manifest(argv[2], &m) || qcel_resolve_facts(&m, &f) || make_plan(&m, &f, &p)) return 2;
         sn = qcel_stamp_render(&m, &p, st, sizeof st);
-        if (sn < 0 || !(sf = fopen(argv[3], "wb")) || fwrite(st, 1, (size_t)sn, sf) != (size_t)sn || fclose(sf) != 0) {
+        if (sn < 0 || write_atomic(argv[3], st, (size_t)sn) != 0) {
             fprintf(stderr, "qcel-confine: cannot write the stamp %s\n", argv[3]);
             return 2;
         }
@@ -170,7 +233,7 @@ int main(int argc, char **argv)
     }
     if (argc >= 4 && strcmp(argv[2], "--") == 0 && argv[1][0] != '-') {
         if (load_manifest(argv[1], &m) || qcel_resolve_facts(&m, &f) || make_plan(&m, &f, &p)) return QCEL_LAUNCH_FAILED;
-        if (m.stamp[0] && check_stamp(&m, &p, m.stamp)) return QCEL_LAUNCH_FAILED;
+        if (preflight(&m, &p)) return QCEL_LAUNCH_FAILED;
         return qcel_launch(&p, &argv[3]);
     }
 #else
@@ -180,6 +243,7 @@ int main(int argc, char **argv)
                     "       qcel-confine --plan <manifest>\n"
                     "       qcel-confine --secpol <manifest> --facts <file> [--stamp <out>]\n"
                     "       qcel-confine --write-stamp <manifest> <out>\n"
-                    "       qcel-confine --verify-stamp <manifest> --facts <file> <stamp>\n");
+                    "       qcel-confine --verify-stamp <manifest> --facts <file> <stamp>\n"
+                    "       qcel-confine --launch-check <manifest> --facts <file>\n");
     return 2;
 }

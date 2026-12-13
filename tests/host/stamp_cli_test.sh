@@ -46,5 +46,14 @@ sed 's/irq 1 259/irq 1 270/' "$here/golden/facts_edu.txt" > "$t/f_srv"; refused 
 refused "stamp-of-the-wrong-driver" "$srv" "$here/golden/facts_edu.txt" "$t/edu.stamp"
 "$bin" --secpol "$mf" --facts "$facts" --stamp /nonexistent-dir/x >/dev/null 2>&1; [ $? = 2 ] && ok "unwritable-stamp-path-fails-loudly" || bad "unwritable-stamp-path-fails-loudly"
 
+# a manifest that names a security type must name a stamp: no stamp key is a refusal, not a launch without the check
+lc() { "$bin" --launch-check "$1" --facts "$2" 2>"$t/err" >/dev/null; echo $?; }
+[ "$(lc "$mf" "$facts")" = 125 ] && grep -q 'names no facts stamp' "$t/err" && ok "refuses-a-manifest-with-a-type-and-no-stamp" || bad "refuses-a-manifest-with-a-type-and-no-stamp"
+sed "s|^\(secpol_type = .*\)\$|\1\nstamp = \"$t/edu.stamp\"|" "$mf" > "$t/with.manifest"
+"$bin" --secpol "$t/with.manifest" --facts "$facts" --stamp "$t/edu.stamp" >/dev/null
+[ "$(lc "$t/with.manifest" "$facts")" = 0 ] && ok "launches-with-a-matching-stamp" || bad "launches-with-a-matching-stamp"
+[ "$(lc "$t/with.manifest" "$t/f_irq")" = 125 ] && grep -q 'regenerate it' "$t/err" && ok "refuses-a-named-stamp-when-the-facts-moved" || bad "refuses-a-named-stamp-when-the-facts-moved"
+rm -f "$t/edu.stamp"; [ "$(lc "$t/with.manifest" "$facts")" = 125 ] && ok "refuses-a-named-stamp-that-is-missing" || bad "refuses-a-named-stamp-that-is-missing"
+
 echo "stamp-cli result: $([ $fails -eq 0 ] && echo PASS || echo FAIL) ($fails failed)"
 [ $fails -eq 0 ]

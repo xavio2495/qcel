@@ -58,18 +58,20 @@ enforce_cmds() {   # args: own BAR, foreign BAR, foreign interrupt
     "on -T qcel_drv_t /proc/boot/qcel-server >/tmp/srv9.log 2>&1 & sleep 3; echo FINDING server-live \$(sed -n 's/.*irq: vector [0-9] (irq \\([0-9]*\\)) served.*/\\1/p' /tmp/srv9.log)" \
     "on -T edu_drv_t /proc/boot/irq_probe 257 258 259 260 261 262 >/tmp/ip1.out 2>&1; echo FINDING policy-alone \$(sed -n 's/^ATTACHED //p' /tmp/ip1.out)" \
     "on -T o4_launch_t /proc/boot/irq_probe 257 258 259 260 261 262 >/tmp/ip4.out 2>&1; echo FINDING widened-policy-alone \$(sed -n 's/^ATTACHED //p' /tmp/ip4.out)" \
-    "on -T o4_launch_t /proc/boot/qcel-confine /proc/boot/edu.manifest -- /proc/boot/irq_probe 257 258 259 260 261 262 >/tmp/ip2.out 2>&1; echo FINDING launcher \$(sed -n 's/^ATTACHED //p' /tmp/ip2.out)" \
-    "on -T o4_launch_t /proc/boot/qcel-confine /proc/boot/edu.manifest -- /proc/boot/edu-drv --selftest >/tmp/ip3.out 2>&1; echo FINDING launcher-selftest \$(grep -c '^EDU result: PASS' /tmp/ip3.out); echo FINDING edu-live \$(sed -n 's/.*edu: irq: vector 0 (irq \\([0-9]*\\)) served.*/\\1/p' /tmp/ip3.out)" \
+    "on -T o4_launch_t /proc/boot/qcel-confine /proc/boot/edu-fresh.manifest -- /proc/boot/irq_probe 257 258 259 260 261 262 >/tmp/ip2.out 2>&1; echo FINDING launcher \$(sed -n 's/^ATTACHED //p' /tmp/ip2.out)" \
+    "on -T o4_launch_t /proc/boot/edu-drv --selftest >/tmp/ip3.out 2>&1; echo FINDING launcher-selftest \$(grep -c '^EDU result: PASS' /tmp/ip3.out); echo FINDING edu-live \$(sed -n 's/.*edu: irq: vector 0 (irq \\([0-9]*\\)) served.*/\\1/p' /tmp/ip3.out)" \
     "for m in root nonroot both deny-root deny-nonroot deny-both; do on -T o4_launch_t /proc/boot/irq_probe --narrow \$m 259 259 257 258 259 260 261 262 >/tmp/ip5.out 2>&1; echo FINDING narrow-\$m \$(sed -n 's/^NARROW [a-z-]* rc //p' /tmp/ip5.out) attached \$(sed -n 's/^ATTACHED //p' /tmp/ip5.out); done" \
     "on -T o4_launch_t /proc/boot/qcel-confine /proc/boot/edu-stale.manifest -- /proc/boot/edu-drv --selftest >/tmp/a1.out 2>&1; echo FINDING A-stale-rc \$?; echo FINDING A-stale-ran \$(grep -c '^EDU ' /tmp/a1.out); echo FINDING A-stale-msg \$(grep -c 'device facts changed since the policy was generated' /tmp/a1.out)" \
     "on -T o4_launch_t /proc/boot/qcel-confine /proc/boot/edu-fresh.manifest -- /proc/boot/edu-drv --selftest >/tmp/a2.out 2>&1; echo FINDING A-fresh-rc \$?; echo FINDING A-fresh-pass \$(grep -c '^EDU result: PASS' /tmp/a2.out)" \
+    "on -T o4_launch_t /proc/boot/qcel-confine /proc/boot/edu.manifest -- /proc/boot/edu-drv --selftest >/tmp/a5.out 2>&1; echo FINDING A-nostamp-rc \$?; echo FINDING A-nostamp-ran \$(grep -c '^EDU ' /tmp/a5.out); echo FINDING A-nostamp-msg \$(grep -c 'names no facts stamp' /tmp/a5.out)" \
     "on -T edu_shift_t /proc/boot/edu-drv --selftest >/tmp/a3.out 2>&1; echo FINDING A-regen-pass \$(grep -c '^EDU result: PASS' /tmp/a3.out)" \
     "on -T edu_shift_t /proc/boot/irq_probe 257 258 259 260 261 262 >/tmp/a4.out 2>&1; echo FINDING A-regen-attached \$(sed -n 's/^ATTACHED //p' /tmp/a4.out)" \
     "slay -f qcel-server; sleep 1; echo server-stopped" \
     "on -T edu_drv_t /proc/boot/edu-drv >/tmp/b0.log 2>&1 & sleep 3; echo FINDING B-edu-live \$(sed -n 's/.*edu: irq: vector 0 (irq \\([0-9]*\\)) served.*/\\1/p' /tmp/b0.log)" \
-    "on -T o4_launch_t /proc/boot/qcel-confine /proc/boot/x2_simnpu.manifest -- /proc/boot/qcel-server --manifest /proc/boot/x2_simnpu.manifest --selftest 200 >/tmp/b9.out 2>&1; echo FINDING B-server-live \$(sed -n 's/.*qcel: irq: vector [0-9] (irq \\([0-9]*\\)) served.*/\\1/p' /tmp/b9.out)" \
+    "on -T o4_launch_t /proc/boot/qcel-server --manifest /proc/boot/x2_simnpu.manifest --selftest 200 >/tmp/b9.out 2>&1; echo FINDING B-server-live \$(sed -n 's/.*qcel: irq: vector [0-9] (irq \\([0-9]*\\)) served.*/\\1/p' /tmp/b9.out)" \
     "on -T o4_launch_t /proc/boot/qcel-confine /proc/boot/srv-stale.manifest -- /proc/boot/qcel-server --manifest /proc/boot/srv-stale.manifest --selftest 200 >/tmp/b1.out 2>&1; echo FINDING B-stale-rc \$?; echo FINDING B-stale-ran \$(grep -c '^SELFTEST' /tmp/b1.out); echo FINDING B-stale-msg \$(grep -c 'device facts changed since the policy was generated' /tmp/b1.out)" \
     "on -T o4_launch_t /proc/boot/qcel-confine /proc/boot/srv-fresh.manifest -- /proc/boot/qcel-server --manifest /proc/boot/srv-fresh.manifest --selftest 200 >/tmp/b2.out 2>&1; echo FINDING B-fresh-rc \$?; echo FINDING B-fresh-pass \$(grep -c '^SELFTEST PASS' /tmp/b2.out)" \
+    "on -T o4_launch_t /proc/boot/qcel-confine /proc/boot/x2_simnpu.manifest -- /proc/boot/qcel-server --manifest /proc/boot/x2_simnpu.manifest --selftest 200 >/tmp/b5.out 2>&1; echo FINDING B-nostamp-rc \$?; echo FINDING B-nostamp-ran \$(grep -c '^SELFTEST' /tmp/b5.out); echo FINDING B-nostamp-msg \$(grep -c 'names no facts stamp' /tmp/b5.out)" \
     "on -T srv_shift_t /proc/boot/qcel-server --manifest /proc/boot/x2_simnpu.manifest --selftest 200 >/tmp/b3.out 2>&1; echo FINDING B-regen-pass \$(grep -c '^SELFTEST PASS' /tmp/b3.out)" \
     "on -T srv_shift_t /proc/boot/irq_probe 257 258 259 260 261 262 >/tmp/b4.out 2>&1; echo FINDING B-regen-attached \$(sed -n 's/^ATTACHED //p' /tmp/b4.out)" \
     "slay -f edu-drv; sleep 1; echo edu-stopped" \
@@ -235,7 +237,7 @@ for line in sys.stdin:
     m = re.match(r"FINDING (\S+)\s*(.*)$", line.strip())
     if m: f[m.group(1)] = set(m.group(2).split()); raw[m.group(1)] = m.group(2)
 need = ("server-live", "policy-alone", "widened-policy-alone", "launcher", "edu-live",
-        "A-stale-rc", "A-stale-ran", "A-stale-msg", "A-fresh-rc", "A-fresh-pass", "A-regen-pass", "A-regen-attached",
+        "A-stale-rc", "A-stale-ran", "A-stale-msg", "A-fresh-rc", "A-fresh-pass", "A-nostamp-rc", "A-nostamp-ran", "A-nostamp-msg", "B-nostamp-rc", "B-nostamp-ran", "B-nostamp-msg", "A-regen-pass", "A-regen-attached",
         "B-edu-live", "B-server-live", "B-stale-rc", "B-stale-ran", "B-stale-msg", "B-fresh-rc", "B-fresh-pass", "B-regen-pass", "B-regen-attached")
 miss = [k for k in need if k not in f]
 if miss:
@@ -255,6 +257,8 @@ one = lambda k: next(iter(f[k])) if len(f[k]) == 1 else None
 # the shifted boot, edu after the server: a stamp from the quiet boot is refused, a regenerated stamp and policy work
 check("launcher-refuses-edu-with-a-stale-stamp", one("A-stale-rc") == "125" and one("A-stale-ran") == "0" and one("A-stale-msg") == "1", "rc %s, driver output lines %s" % (fmt(f["A-stale-rc"]), fmt(f["A-stale-ran"])))
 check("launcher-starts-edu-with-the-regenerated-stamp", one("A-fresh-rc") == "0" and one("A-fresh-pass") == "1")
+check("launcher-refuses-edu-with-no-stamp-named", one("A-nostamp-rc") == "125" and one("A-nostamp-ran") == "0" and one("A-nostamp-msg") == "1", "rc %s, driver output lines %s" % (fmt(f["A-nostamp-rc"]), fmt(f["A-nostamp-ran"])))
+check("launcher-refuses-the-server-with-no-stamp-named", one("B-nostamp-rc") == "125" and one("B-nostamp-ran") == "0" and one("B-nostamp-msg") == "1", "rc %s, driver output lines %s" % (fmt(f["B-nostamp-rc"]), fmt(f["B-nostamp-ran"])))
 check("regenerated-edu-policy-works-in-the-shifted-boot", one("A-regen-pass") == "1")
 check("typed-edu-driver-attaches-only-its-own-live-vector", f["A-regen-attached"] == f["edu-live"] and len(f["edu-live"]) == 1, "attachable %s, live %s" % (fmt(f["A-regen-attached"]), fmt(f["edu-live"])))
 check("typed-edu-driver-cannot-attach-the-servers-vectors", not (f["A-regen-attached"] & f["server-live"]), "reachable %s" % fmt(f["A-regen-attached"] & f["server-live"]))

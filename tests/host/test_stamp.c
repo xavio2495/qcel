@@ -45,9 +45,18 @@ static void sha(void)
     qcel_sha256_hex("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", 56, h);       /* the two-block case */
     CHECK(!strcmp(h, "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"));
     {   char big[1000];                                                                         /* length edges around 55, 56, 64 */
-        unsigned n;
         memset(big, 'a', sizeof big);
-        for (n = 54; n <= 66; n++) { char a[65], b[65]; qcel_sha256_hex(big, n, a); qcel_sha256_hex(big, n, b); CHECK(!strcmp(a, b)); }
+        static const struct { unsigned n; const char *h; } kat[] = {   /* the padding boundaries; expected values from sha256sum */
+            { 55, "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318" },
+            { 56, "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a" },
+            { 63, "7d3e74a05d7db15bce4ad9ec0658ea98e3f06eeecf16b4c6fff2da457ddc2f34" },
+            { 64, "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb" },
+            { 65, "635361c48bb9eab14198e76ea8ab7f1a41685d6ad62aa9146d301d4f17eb0ae0" } };
+        unsigned i;
+        char *mil = malloc(1000000);
+        for (i = 0; i < sizeof kat / sizeof kat[0]; i++) { qcel_sha256_hex(big, kat[i].n, h); CHECK(!strcmp(h, kat[i].h)); }
+        CHECK(mil != NULL);
+        if (mil) { memset(mil, 'a', 1000000); qcel_sha256_hex(mil, 1000000, h); CHECK(!strcmp(h, "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0")); free(mil); }
         qcel_sha256_hex(big, 1000, h);
         CHECK(!strcmp(h, "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3"));
     }
