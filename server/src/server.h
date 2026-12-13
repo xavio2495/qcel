@@ -100,6 +100,7 @@ struct qcel_server {
     struct qcel_prof profiles[QCEL_MAX_PROFILES];
     struct qcel_sub subs[QCEL_MAX_SUBS];
     unsigned thermal_hot, thermal_temp_mc, thermal_gen, thermal_seen;
+    uint32_t alog_seq;           /* sequence number of the structured admission log */
     void *secpol;                /* policy handle for naming client types, NULL without a policy */
     pthread_cond_t cfgdone;
     pthread_t dispatcher, watchdog;
@@ -161,6 +162,8 @@ void qcel_thermal_fill(struct qcel_server *s, qcel_thermal_t *out);  /* takes th
 int qcel_profile_set_op(struct qcel_server *s, const qcel_profile_t *p);               /* takes the lock */
 void qcel_profile_clear_op(struct qcel_server *s);                                     /* takes the lock */
 uint64_t qcel_now_ns(void);
+void qcel_alog(struct qcel_server *s, const char *fmt, ...) __attribute__((format(printf, 2, 3))); /* lock held (or single-threaded start-up) */
+void qcel_alog_text(const char *in, char *out, size_t cap);          /* printable ASCII, no double quote */
 void qcel_deliver_kind(struct qcel_server *s, uint32_t kind);        /* pulse to every subscriber of this kind */
 void qcel_shed_job(struct qcel_server *s, struct qcel_jobrec *j);    /* queued job -> QCEL_E_SHED (jobs.c) */
 

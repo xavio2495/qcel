@@ -1,6 +1,8 @@
 #include "server.h"
 #include "../../core/sched.h"
 #include <errno.h>
+#include <stdarg.h>
+#include <stdio.h>
 #include <secpol/secpol.h>
 #include <string.h>
 #include <sys/slog2.h>
@@ -14,6 +16,25 @@ uint64_t qcel_now_ns(void)
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+/* The structured admission log: one line per event, a stable grammar the case-file tool parses (see core/casefile.h).
+   Free text goes last, quoted, printable ASCII only. */
+void qcel_alog_text(const char *in, char *out, size_t cap)
+{
+    size_t i = 0;
+    for (; *in && i + 1 < cap; in++) out[i++] = (*in >= 0x20 && *in < 0x7f && *in != '"') ? *in : '\'';
+    out[i] = '\0';
+}
+
+void qcel_alog(struct qcel_server *s, const char *fmt, ...)
+{
+    char body[300];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(body, sizeof body, fmt, ap);
+    va_end(ap);
+    qcel_log(SLOG2_INFO, "admission seq=%u %s", ++s->alog_seq, body);
 }
 
 static void recompute_blocking(struct qcel_server *s)
@@ -35,6 +56,8 @@ void qcel_modes_init(struct qcel_server *s)
     pthread_cond_init(&s->cfgdone, NULL);
     s->secpol = secpol_open(NULL, 0); /* NULL without a policy: client types are then all 0 */
     recompute_blocking(s);
+    qcel_alog(s, "kind=start f_hz=%llu overhead=%u depth_max=%u job_max=%llu clk_max=%u", (unsigned long long)s->env.f_hz,
+              (unsigned)s->env.ring_overhead_cycles, (unsigned)s->env.depth_max, (unsigned long long)s->env.job_max, (unsigned)s->env.clk_div_max);
 }
 
 /* ---- who is who ---- */
@@ -95,6 +118,7 @@ int qcel_profile_set_op(struct qcel_server *s, const qcel_profile_t *p)
         memcpy(q->pool, p->dma_pool, sizeof q->pool); q->pool[sizeof q->pool - 1] = '\0';
         memcpy(q->variant, p->variant, sizeof q->variant); q->variant[sizeof q->variant - 1] = '\0';
         memcpy(q->mode, p->mode, sizeof q->mode); q->mode[sizeof q->mode - 1] = '\0';
+        qcel_alog(s, "kind=profile_set type=%.47s mode=%.31s mask=%u", q->type, q->mode[0] ? q->mode : "-", (unsigned)q->mask);
     }
     pthread_mutex_unlock(&s->lock);
     return rc;
@@ -173,6 +197,8 @@ void qcel_cfg_apply_pending(struct qcel_server *s)
     qcel_log(SLOG2_INFO, "mode: configuration %u in force: clk_div %u, queue depth %u, max job %llu cycles, batch window %llu ns, blocking term %llu cycles",
              s->generation, s->cfg.clk_div, s->cfg.queue_depth, (unsigned long long)s->cfg.max_job_cycles,
              (unsigned long long)s->cfg.batch_window_ns, (unsigned long long)s->blocking_cycles);
+    qcel_alog(s, "kind=config gen=%u clk=%u depth=%u max=%llu batch_ns=%llu blocking_cycles=%llu", s->generation, s->cfg.clk_div, s->cfg.queue_depth,
+              (unsigned long long)s->cfg.max_job_cycles, (unsigned long long)s->cfg.batch_window_ns, (unsigned long long)s->blocking_cycles);
     qcel_deliver_kind(s, QCEL_SUB_CONFIG);
 done:
     s->has_pending = 0;
@@ -204,6 +230,12 @@ int qcel_admit_cfg(struct qcel_server *s, const qcel_cfg *cand, qcel_admit_t *ou
     pthread_mutex_lock(&s->lock);
     n = gather(s, arr);
     rc = qcel_admit_check(&s->env, arr, n, cand, &w);
+    {   char t[160];
+        qcel_alog_text(rc == QCEL_OK ? "" : w.text, t, sizeof t);
+        qcel_alog(s, "kind=admit result=%s clk=%u depth=%u max=%llu batch_ns=%llu contract=%.23s why=\"%s\"", rc == QCEL_OK ? "accepted" : "refused",
+                  cand->clk_div, cand->queue_depth, (unsigned long long)cand->max_job_cycles, (unsigned long long)cand->batch_window_ns,
+                  (rc != QCEL_OK && w.contract >= 0 && w.contract < (int)n) ? arr[w.contract].name : "-", t);
+    }
     pthread_mutex_unlock(&s->lock);
     out->result = rc == QCEL_OK ? 0 : EBUSY;
     out->contract = w.contract;
@@ -221,7 +253,10 @@ int qcel_contract_op(struct qcel_server *s, int slot, int prio, qcel_contract_t 
     if (c->flags & 1u) { /* drop */
         rc = ENOENT;
         for (i = 0; i < QCEL_MAX_CONTRACTS; i++)
-            if (s->contracts[i].used && s->contracts[i].id == c->contract_id && s->contracts[i].ctx_slot == slot) { s->contracts[i].used = 0; rc = 0; break; }
+            if (s->contracts[i].used && s->contracts[i].id == c->contract_id && s->contracts[i].ctx_slot == slot) {
+                qcel_alog(s, "kind=contract_drop name=%.23s", s->contracts[i].c.name);
+                s->contracts[i].used = 0; rc = 0; break;
+            }
         c->result = 0;
         goto out;
     }
@@ -242,13 +277,19 @@ int qcel_contract_op(struct qcel_server *s, int slot, int prio, qcel_contract_t 
         nc->prio = (uint32_t)(prio < 0 ? 0 : prio);
         nc->period_ns = c->period_ns; nc->deadline_ns = c->deadline_ns; nc->wcet_cycles = c->wcet_cycles;
         if (qcel_admit_check(&s->env, arr, n + 1, &s->cfg, &w) != QCEL_OK) {
+            char t[160];
             c->result = EBUSY; c->contract_id = 0;
             copy_why(c->why, sizeof c->why, &w);
+            qcel_alog_text(w.text, t, sizeof t);
+            qcel_alog(s, "kind=contract result=refused name=%.23s prio=%u period_us=%llu deadline_us=%llu wcet=%llu why=\"%s\"", nc->name, (unsigned)nc->prio,
+                      (unsigned long long)(nc->period_ns / 1000), (unsigned long long)(nc->deadline_ns / 1000), (unsigned long long)nc->wcet_cycles, t);
             goto out;
         }
         s->contracts[free_i].used = 1; s->contracts[free_i].ctx_slot = slot;
         s->contracts[free_i].id = ++s->next_contract_id; s->contracts[free_i].c = *nc;
         c->result = 0; c->contract_id = s->contracts[free_i].id; c->why[0] = '\0';
+        qcel_alog(s, "kind=contract result=accepted name=%.23s prio=%u period_us=%llu deadline_us=%llu wcet=%llu", nc->name, (unsigned)nc->prio,
+                  (unsigned long long)(nc->period_ns / 1000), (unsigned long long)(nc->deadline_ns / 1000), (unsigned long long)nc->wcet_cycles);
     }
 out:
     pthread_mutex_unlock(&s->lock);
@@ -258,7 +299,11 @@ out:
 void qcel_contracts_drop_ctx(struct qcel_server *s, int slot)
 {
     unsigned i;
-    for (i = 0; i < QCEL_MAX_CONTRACTS; i++) if (s->contracts[i].used && s->contracts[i].ctx_slot == slot) s->contracts[i].used = 0;
+    for (i = 0; i < QCEL_MAX_CONTRACTS; i++)
+        if (s->contracts[i].used && s->contracts[i].ctx_slot == slot) {
+            qcel_alog(s, "kind=contract_drop name=%.23s", s->contracts[i].c.name);
+            s->contracts[i].used = 0;
+        }
 }
 
 /* ---- subscriptions, at-risk, thermal ---- */
@@ -299,6 +344,10 @@ int qcel_at_risk_raise(struct qcel_server *s, const char *text)
 {
     pthread_mutex_lock(&s->lock);
     qcel_log(SLOG2_WARNING, "deadline at risk: %.95s", text);
+    {   char t[100];
+        qcel_alog_text(text, t, sizeof t);
+        qcel_alog(s, "kind=at_risk text=\"%s\"", t);
+    }
     qcel_deliver_kind(s, QCEL_SUB_AT_RISK);
     pthread_mutex_unlock(&s->lock);
     return 0;
@@ -313,6 +362,7 @@ void qcel_thermal_event(struct qcel_server *s)
     if (!s->thermal_seen || hot != s->thermal_hot) {
         s->thermal_seen = 1; s->thermal_hot = hot; s->thermal_gen++;
         qcel_log(SLOG2_INFO, "thermal: device is %s", hot ? "hot" : "cool");
+        qcel_alog(s, "kind=thermal state=%s", hot ? "hot" : "cool");
         qcel_deliver_kind(s, QCEL_SUB_THERMAL);
     }
 }

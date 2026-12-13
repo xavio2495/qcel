@@ -12,7 +12,7 @@ void qcel_log_init(void)
     cfg.buffer_set_name = "qcel";
     cfg.verbosity_level = SLOG2_INFO;
     cfg.buffer_config[0].buffer_name = "server";
-    cfg.buffer_config[0].num_pages = 2;
+    cfg.buffer_config[0].num_pages = 64; /* the admission log must outlive a long run */
     if (slog2_register(&cfg, &buf, 0) != 0) buf = NULL;
 }
 
