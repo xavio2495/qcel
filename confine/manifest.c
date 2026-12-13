@@ -2,7 +2,7 @@
 #include <string.h>
 
 enum { K_PCI, K_BARS, K_IRQ, K_PATH, K_POOL, K_WINDOW, K_CONFINE, K_MAXJOB, K_QDEPTH, K_IST,
-       K_MODES, K_SECTYPE, K_ABIL, K_MODE, K_GID, K_CTYPE, K_CUID, K_FHZ, K_COUNT };
+       K_MODES, K_SECTYPE, K_ABIL, K_MODE, K_GID, K_CTYPE, K_CUID, K_FHZ, K_STAMP, K_COUNT };
 enum { S_NONE, S_DEVICE, S_DMA, S_ACCEL, S_SECURITY };
 
 static const struct { int sec; const char *name; int key; } keys[] = {
@@ -12,7 +12,7 @@ static const struct { int sec; const char *name; int key; } keys[] = {
     { S_ACCEL, "queue_depth", K_QDEPTH }, { S_ACCEL, "ist_priority", K_IST },
     { S_ACCEL, "allowed_modes", K_MODES }, { S_SECURITY, "secpol_type", K_SECTYPE },
     { S_SECURITY, "abilities", K_ABIL },
-    { S_SECURITY, "controller_type", K_CTYPE }, { S_SECURITY, "controller_uid", K_CUID }, { S_ACCEL, "f_nominal_hz", K_FHZ }
+    { S_SECURITY, "controller_type", K_CTYPE }, { S_SECURITY, "controller_uid", K_CUID }, { S_ACCEL, "f_nominal_hz", K_FHZ }, { S_SECURITY, "stamp", K_STAMP }
 };
 #define NKEYS (sizeof keys / sizeof keys[0])
 static const char *const sec_names[] = { "", "device", "dma", "accel", "security" };
@@ -266,6 +266,9 @@ static int set_value(qcel_manifest *m, int key, const char *p)
         rc = parse_str(&p, m->secpol_type, sizeof m->secpol_type); if (rc) return rc;
         if (!name_ok(m->secpol_type, 1, 0)) return QCEL_MF_E_VALUE;
         break;
+    case K_STAMP:
+        rc = parse_str(&p, m->stamp, sizeof m->stamp); if (rc) return rc;
+        rc = path_ok(m->stamp); if (rc) return rc; break;
     case K_CTYPE:
         rc = parse_str(&p, m->controller_type, sizeof m->controller_type); if (rc) return rc;
         if (!name_ok(m->controller_type, 1, 0)) return QCEL_MF_E_VALUE;

@@ -1,0 +1,13 @@
+qcel-stamp v1
+device 1234:11e8
+path /dev/edu0
+type edu_drv_t
+mem_phys 0xfea00000 0xfeafffff
+interrupt 258 258
+mem_phys 0xb0018000 0xb001ffff
+ability pathspace
+ability prot_exec
+ability map_fixed
+ability public_channel
+ability smmu/attach
+digest 3e253917f7d076008554d3e42a257035cb2e149bc5a3555244ecaa501a8d009f

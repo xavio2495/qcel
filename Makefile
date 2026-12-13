@@ -61,6 +61,7 @@ cli-test: build/qcel-confine-host build/qcel-tune $(SIGN_BIN)
 	@build/qcel-confine-host --secpol tests/host/golden/edu.manifest --facts tests/host/golden/facts_edu.txt | diff - tests/host/golden/secpol_edu.txt
 	@echo "cli: ok (--secpol matches golden)"
 	@sh tests/host/edu_manifest_test.sh build/qcel-confine-host | tail -1
+	@sh tests/host/stamp_cli_test.sh build/qcel-confine-host | tail -1
 	@build/qcel-tune --sim --mode lab --pref cool --contract ctl:ctl_t:50:10000:10000:2000 --clk 1,2,4 --depth 1,4 --max 500000,2000000 --batch-ns 0,5000000 2>build/tune.err | tee build/tune.out | grep -q 'profile."ctl_t"."lab"' && grep -q ' 0 deadline misses' build/tune.err && grep -q 'nothing has been applied' build/tune.err && ! build/qcel-tune --sim --mode lab --clk 0 >/dev/null 2>&1 && ! build/qcel-tune --sim --mode lab --contract ctl:t:50:10000:20000:2000 --clk 1 --depth 1 --max 1 --batch-ns 0 >/dev/null 2>&1
 	@echo "tune-cli: ok (proposal is canonical profile text, zero misses, bad arguments refused)"
 ifeq ($(HAVE_OPENSSL),yes)
