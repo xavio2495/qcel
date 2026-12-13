@@ -12,9 +12,16 @@ win() { if [[ $ps == *powershell.exe ]]; then wslpath -w "$1"; else echo "$1"; f
 script=$(win "$root/tools/flipper-bridge.ps1")
 fails=0
 run() {   # run INPUT OUT [args...]; prints the exit status
-    local in=$1 out=$2; shift 2
-    "$ps" -NoProfile -ExecutionPolicy Bypass -File "$script" -InputFile "$(win "$in")" -OutFile "$(win "$out")" "$@" >/dev/null 2>&1
-    echo $?
+    local in=$1 out=$2 rc try; shift 2
+    # Windows PowerShell now and then fails to start at all under load (its output file never appears); that is not the bridge's
+    # behaviour, so one retry, only in that case. A run that started and produced a wrong result is never retried.
+    for try in 1 2; do
+        rm -f "$out"
+        "$ps" -NoProfile -ExecutionPolicy Bypass -File "$script" -InputFile "$(win "$in")" -OutFile "$(win "$out")" "$@" >/dev/null 2>&1
+        rc=$?
+        [ -e "$out" ] && break
+    done
+    echo $rc
 }
 expect() {   # expect NAME ACTUAL_FILE EXPECTED_TEXT
     if [ "$(cat "$2")" == "$3" ]; then echo "flipper-bridge $1: PASS"; else echo "flipper-bridge $1: FAIL"; echo "--- got:"; cat "$2"; echo "--- want:"; printf '%s\n' "$3"; fails=$((fails+1)); fi

@@ -29,6 +29,19 @@ gcc -std=c99 -Wall -Wextra -Werror -O2 -o "$work/fragment" "$root/ci/secpol_frag
 # the second driver's policy comes from the launcher's own generator, from its manifest and the facts the device reported
 gcc -std=c99 -Wall -Wextra -Werror -O2 -o "$work/confine-host" "$root/confine/qnx/main.c" "$root"/confine/*.c || exit 2
 
+# Stamped manifests of both drivers, as the launcher will see them. The learn image carries placeholder stamps (the launcher refuses
+# them there, which is fine: what the drivers need is learned from the unstamped runs); the enforce image carries the real ones.
+mkdir -p "$work/sd"
+mkstamped() {   # SRC OUTNAME STAMPNAME: the manifest with a stamp line after its secpol_type
+    sed "s|^\(secpol_type = .*\)\$|\1\nstamp = \"/proc/boot/$3\"|" "$1" > "$work/sd/$2"
+}
+for n in stale fresh; do
+    mkstamped "$root/examples/edu/edu.manifest" "edu-$n.manifest" "edu-$n.stamp"
+    mkstamped "$root/tests/target/x2_simnpu.manifest" "srv-$n.manifest" "srv-$n.stamp"
+    echo placeholder > "$work/sd/edu-$n.stamp"; echo placeholder > "$work/sd/srv-$n.stamp"
+done
+export EXTRA_IFS_DATA="$work/sd"
+
 echo "== learn (develop mode)"
 export QNX_VM_DIR=$QCEL_VM_ROOT/qcel-secpol
 "$root/image/m0/build.sh" --secpol=develop >"$work/b1.log" 2>&1 || { echo "SECURE build-develop: FAIL"; tail "$work/b1.log"; exit 2; }
@@ -47,7 +60,19 @@ enforce_cmds() {   # args: own BAR, foreign BAR, foreign interrupt
     "on -T o4_launch_t /proc/boot/irq_probe 257 258 259 260 261 262 >/tmp/ip4.out 2>&1; echo FINDING widened-policy-alone \$(sed -n 's/^ATTACHED //p' /tmp/ip4.out)" \
     "on -T o4_launch_t /proc/boot/qcel-confine /proc/boot/edu.manifest -- /proc/boot/irq_probe 257 258 259 260 261 262 >/tmp/ip2.out 2>&1; echo FINDING launcher \$(sed -n 's/^ATTACHED //p' /tmp/ip2.out)" \
     "on -T o4_launch_t /proc/boot/qcel-confine /proc/boot/edu.manifest -- /proc/boot/edu-drv --selftest >/tmp/ip3.out 2>&1; echo FINDING launcher-selftest \$(grep -c '^EDU result: PASS' /tmp/ip3.out); echo FINDING edu-live \$(sed -n 's/.*edu: irq: vector 0 (irq \\([0-9]*\\)) served.*/\\1/p' /tmp/ip3.out)" \
+    "for m in root nonroot both deny-root deny-nonroot deny-both; do on -T o4_launch_t /proc/boot/irq_probe --narrow \$m 259 259 257 258 259 260 261 262 >/tmp/ip5.out 2>&1; echo FINDING narrow-\$m \$(sed -n 's/^NARROW [a-z-]* rc //p' /tmp/ip5.out) attached \$(sed -n 's/^ATTACHED //p' /tmp/ip5.out); done" \
+    "on -T o4_launch_t /proc/boot/qcel-confine /proc/boot/edu-stale.manifest -- /proc/boot/edu-drv --selftest >/tmp/a1.out 2>&1; echo FINDING A-stale-rc \$?; echo FINDING A-stale-ran \$(grep -c '^EDU ' /tmp/a1.out); echo FINDING A-stale-msg \$(grep -c 'device facts changed since the policy was generated' /tmp/a1.out)" \
+    "on -T o4_launch_t /proc/boot/qcel-confine /proc/boot/edu-fresh.manifest -- /proc/boot/edu-drv --selftest >/tmp/a2.out 2>&1; echo FINDING A-fresh-rc \$?; echo FINDING A-fresh-pass \$(grep -c '^EDU result: PASS' /tmp/a2.out)" \
+    "on -T edu_shift_t /proc/boot/edu-drv --selftest >/tmp/a3.out 2>&1; echo FINDING A-regen-pass \$(grep -c '^EDU result: PASS' /tmp/a3.out)" \
+    "on -T edu_shift_t /proc/boot/irq_probe 257 258 259 260 261 262 >/tmp/a4.out 2>&1; echo FINDING A-regen-attached \$(sed -n 's/^ATTACHED //p' /tmp/a4.out)" \
     "slay -f qcel-server; sleep 1; echo server-stopped" \
+    "on -T edu_drv_t /proc/boot/edu-drv >/tmp/b0.log 2>&1 & sleep 3; echo FINDING B-edu-live \$(sed -n 's/.*edu: irq: vector 0 (irq \\([0-9]*\\)) served.*/\\1/p' /tmp/b0.log)" \
+    "on -T o4_launch_t /proc/boot/qcel-confine /proc/boot/x2_simnpu.manifest -- /proc/boot/qcel-server --manifest /proc/boot/x2_simnpu.manifest --selftest 200 >/tmp/b9.out 2>&1; echo FINDING B-server-live \$(sed -n 's/.*qcel: irq: vector [0-9] (irq \\([0-9]*\\)) served.*/\\1/p' /tmp/b9.out)" \
+    "on -T o4_launch_t /proc/boot/qcel-confine /proc/boot/srv-stale.manifest -- /proc/boot/qcel-server --manifest /proc/boot/srv-stale.manifest --selftest 200 >/tmp/b1.out 2>&1; echo FINDING B-stale-rc \$?; echo FINDING B-stale-ran \$(grep -c '^SELFTEST' /tmp/b1.out); echo FINDING B-stale-msg \$(grep -c 'device facts changed since the policy was generated' /tmp/b1.out)" \
+    "on -T o4_launch_t /proc/boot/qcel-confine /proc/boot/srv-fresh.manifest -- /proc/boot/qcel-server --manifest /proc/boot/srv-fresh.manifest --selftest 200 >/tmp/b2.out 2>&1; echo FINDING B-fresh-rc \$?; echo FINDING B-fresh-pass \$(grep -c '^SELFTEST PASS' /tmp/b2.out)" \
+    "on -T srv_shift_t /proc/boot/qcel-server --manifest /proc/boot/x2_simnpu.manifest --selftest 200 >/tmp/b3.out 2>&1; echo FINDING B-regen-pass \$(grep -c '^SELFTEST PASS' /tmp/b3.out)" \
+    "on -T srv_shift_t /proc/boot/irq_probe 257 258 259 260 261 262 >/tmp/b4.out 2>&1; echo FINDING B-regen-attached \$(sed -n 's/^ATTACHED //p' /tmp/b4.out)" \
+    "slay -f edu-drv; sleep 1; echo edu-stopped" \
     "/proc/boot/x2_confine_launch hold >/dev/null 2>&1 & sleep 1; echo held" \
     "on -T qcel_modes_t /proc/boot/qcel-modes --modes /proc/boot/g_modes.toml --manual-ticks --fake-server 2>/tmp/m.log & sleep 2; echo started" \
     "echo 'tick 30' > /dev/qcel/modes-in; echo lab > /dev/qcel/mode; head -1 /dev/qcel/mode | grep -q 'mode=lab'; echo \"SECURE modes-daemon-serves: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"" \
@@ -89,9 +114,33 @@ eirq=$(sed -nE 's/.*edu: irq: vector 0 \(irq ([0-9]+)\).*/\1/p' "$work/learn.txt
 printf 'bar 0 %s %s\nirq 0 %s\necam %s\nfunction %d %d 0\n' "$ebar" "$elen" "$eirq" "$ECAM" "$((16#$ebus))" "$((16#$edev))" > "$work/edu_facts.txt"
 "$work/confine-host" --secpol "$root/examples/edu/edu.manifest" --facts "$work/edu_facts.txt" > "$work/edu_fragment.txt" || { echo "SECURE edu-policy: FAIL (the planner refused the facts)"; exit 2; }
 
-python3 -I - "$work/learned.txt" "$work/fragment.txt" "$work/policy.txt" "$work/edu_fragment.txt" <<'EOF' || exit 2
+# What the shifted boot looked like (simnpu's server holding its vectors, then edu holding its own and the server starting after):
+# the numbers the SAME drivers were given then. The policies above were generated from the quiet-boot facts (E0, S0); the shifted
+# facts (E1, S1) are what a policy regenerated for that boot is generated from.
+e1=$(sed -nE 's/^FINDING edu-live ([0-9]+).*/\1/p' "$work/learn.txt" | head -1)
+read -r s1a s1b s1c < <(sed -nE 's/^FINDING B-server-live ([0-9]+) ([0-9]+) ([0-9]+).*/\1 \2 \3/p' "$work/learn.txt" | head -1)
+[ -n "${e1:-}" ] && [ -n "${s1c:-}" ] || { echo "SECURE shifted-facts: FAIL (edu ${e1:-?}, server ${s1a:-?} ${s1b:-?} ${s1c:-?})"; exit 2; }
+srv_facts() { printf 'bar 0 %s %s\nirq 0 %s\nirq 1 %s\nirq 2 %s\necam %s\nfunction %d %d 0\n' "$bar" "$len" "$1" "$2" "$3" "$ECAM" "$((16#$bus))" "$((16#$dev))"; }
+srv_facts "${irqs[0]}" "${irqs[1]}" "${irqs[2]}" > "$work/srv_facts0.txt"
+srv_facts "$s1a" "$s1b" "$s1c" > "$work/srv_facts1.txt"
+printf 'bar 0 %s %s\nirq 0 %s\necam %s\nfunction %d %d 0\n' "$ebar" "$elen" "$e1" "$ECAM" "$((16#$ebus))" "$((16#$edev))" > "$work/edu_facts1.txt"
+mkdir -p "$work/sd2"; cp "$work/sd"/*.manifest "$work/sd2"/
+EDU_M=$root/examples/edu/edu.manifest; SRV_M=$root/tests/target/x2_simnpu.manifest
+"$work/confine-host" --secpol "$EDU_M" --facts "$work/edu_facts.txt" --stamp "$work/sd2/edu-stale.stamp" >/dev/null &&
+"$work/confine-host" --secpol "$EDU_M" --facts "$work/edu_facts1.txt" --stamp "$work/sd2/edu-fresh.stamp" >/dev/null &&
+"$work/confine-host" --secpol "$SRV_M" --facts "$work/srv_facts0.txt" --stamp "$work/sd2/srv-stale.stamp" > "$work/srv_fragment_launcher.txt" &&
+"$work/confine-host" --secpol "$SRV_M" --facts "$work/srv_facts1.txt" --stamp "$work/sd2/srv-fresh.stamp" >/dev/null || { echo "SECURE stamps: FAIL (the planner refused the facts)"; exit 2; }
+# the server's stamp must describe the policy the server actually gets
+if diff -q "$work/srv_fragment_launcher.txt" "$work/fragment.txt" >/dev/null; then echo "SECURE server-stamp-describes-the-servers-policy: PASS"; else echo "SECURE server-stamp-describes-the-servers-policy: FAIL"; exit 2; fi
+sed 's|^secpol_type = .*|secpol_type = "edu_shift_t"|' "$EDU_M" > "$work/edu_shift.manifest"
+sed 's|^secpol_type = .*|secpol_type = "srv_shift_t"|' "$SRV_M" > "$work/srv_shift.manifest"
+"$work/confine-host" --secpol "$work/edu_shift.manifest" --facts "$work/edu_facts1.txt" > "$work/edu_shift_fragment.txt" &&
+"$work/confine-host" --secpol "$work/srv_shift.manifest" --facts "$work/srv_facts1.txt" > "$work/srv_shift_fragment.txt" || { echo "SECURE shifted-policy: FAIL"; exit 2; }
+echo "SECURE info: quiet boot gave edu ${eirq} and the server ${irqs[*]}; the shifted boot gave edu ${e1} and the server ${s1a} ${s1b} ${s1c}"
+
+python3 -I - "$work/learned.txt" "$work/fragment.txt" "$work/policy.txt" "$work/edu_fragment.txt" "$work/edu_shift_fragment.txt" "$work/srv_shift_fragment.txt" <<'EOF' || exit 2
 import re, sys
-learned, frag, out, edu_frag = sys.argv[1:5]
+learned, frag, out, edu_frag, edu_shift_frag, srv_shift_frag = sys.argv[1:7]
 s = open(learned).read()
 s = re.sub(r'# === Rules for type qcel_drv_t =+\n.*?(?=^# === Rules for type |\Z)', '', s, flags=re.S | re.M)
 f = re.sub(r'^type qcel_drv_t;\n', '', open(frag).read(), flags=re.M)
@@ -129,6 +178,15 @@ ef = re.sub(r'^type edu_drv_t;\n', '', open(edu_frag).read(), flags=re.M)
 if 'type edu_drv_t;' not in s:
     ef = 'type edu_drv_t;\n' + ef
 f += '\n' + ef
+# Policies regenerated for the shifted boot: the planner's grant from that boot's facts replaces what was learned for these types.
+for t, fragfile in (("edu_shift_t", edu_shift_frag), ("srv_shift_t", srv_shift_frag)):
+    if not re.search(r'# === Rules for type %s =' % t, s):
+        print("SECURE shifted-policy: FAIL (no rules learned for %s)" % t); sys.exit(1)
+    s = re.sub(r'# === Rules for type %s =+\n.*?(?=^# === Rules for type |\Z)' % t, '', s, flags=re.S | re.M)
+    x = re.sub(r'^type %s;\n' % t, '', open(fragfile).read(), flags=re.M)
+    if 'type %s;' % t not in s:
+        x = 'type %s;\n' % t + x
+    f += '\n' + x
 # The daemon needs no way into another process: it finds processes by the world-readable name in /proc and owner of their
 # directory, and schedules them with the scheduler calls. Whatever the learn run saw, it gets no cross-process memory read.
 def strip(m):
@@ -158,6 +216,7 @@ echo "facts: BAR0 $bar+$len, irqs ${irqs[*]}, slot $bus:$dev"
 
 echo "== enforce (secure mode)"
 export QNX_VM_DIR=$QCEL_VM_ROOT/qcel-secure
+export EXTRA_IFS_DATA="$work/sd2"
 "$root/image/m0/build.sh" --secpol=secure --policy="$work/policy.txt" >"$work/b2.log" 2>&1 || { echo "SECURE build-secure: FAIL"; tail "$work/b2.log"; exit 2; }
 foreign_bar=0xfea00000          # edu's BAR0 in this machine
 foreign_irq=$(( ${irqs[0]} - 1 ))
@@ -171,27 +230,40 @@ n=$(printf '%s\n' "$out" | grep -cE '^(SECURE [a-z0-9-]+|H5 (own|foreign)[a-z-]*
 # guest measured while simnpu's server held its vectors, judged here.
 printf '%s\n' "$out" | python3 -I -c '
 import re, sys
-f = {}
+f, raw = {}, {}
 for line in sys.stdin:
     m = re.match(r"FINDING (\S+)\s*(.*)$", line.strip())
-    if m: f[m.group(1)] = set(m.group(2).split())
-need = ("server-live", "policy-alone", "widened-policy-alone", "launcher", "launcher-selftest", "edu-live")
+    if m: f[m.group(1)] = set(m.group(2).split()); raw[m.group(1)] = m.group(2)
+need = ("server-live", "policy-alone", "widened-policy-alone", "launcher", "edu-live",
+        "A-stale-rc", "A-stale-ran", "A-stale-msg", "A-fresh-rc", "A-fresh-pass", "A-regen-pass", "A-regen-attached",
+        "B-edu-live", "B-server-live", "B-stale-rc", "B-stale-ran", "B-stale-msg", "B-fresh-rc", "B-fresh-pass", "B-regen-pass", "B-regen-attached")
 miss = [k for k in need if k not in f]
 if miss:
     print("SECURE interrupt-shift: FAIL (no measurement for %s)" % " ".join(miss)); sys.exit(1)
-sl, pa, wp, la, ls, el = (f[k] for k in need)
 fmt = lambda x: " ".join(sorted(x, key=int)) or "(none)"
-print("SECURE info: simnpu server holds %s; edu_drv_t policy alone can attach %s; the widened policy alone can attach %s" % (fmt(sl), fmt(pa), fmt(wp)))
-print("SECURE info: through the launcher the same widened type can attach %s; the edu driver got vector %s" % (fmt(la), fmt(el)))
+# what the policy alone and the launcher leave open, measured while simnpu server held its vectors (findings, not checks)
+print("SECURE info: simnpu server holds %s; the edu policy generated in the quiet boot can attach %s there, so a stale policy reaches another device (the widened type reaches %s)" % (fmt(f["server-live"]), fmt(f["policy-alone"]), fmt(f["widened-policy-alone"])))
+print("SECURE info: through the launcher that widened type can attach %s; narrowing or denying the interrupt ability in either ability domain, per process, changes nothing for a typed process (the narrow-* lines): its right is the policy type\x27s alone, so the launcher checks the facts instead" % fmt(f["launcher"]))
+for k in sorted(raw):
+    if k.startswith("narrow-"): print("SECURE info: %s: call result then what could still be attached: %s" % (k, raw[k]))
 bad = 0
 def check(name, ok, why=""):
     global bad
     print("SECURE %s: %s%s" % (name, "PASS" if ok else "FAIL", " " + why if why and not ok else ""))
     bad += 0 if ok else 1
-check("launcher-grants-only-the-live-vector", la == el and len(el) == 1, "attachable %s, live %s" % (fmt(la), fmt(el)))
-check("launcher-driver-gets-its-own-vector", ls == {"1"} and len(el) == 1)
-check("launcher-cannot-attach-the-servers-vectors", not (la & sl), "reachable %s" % fmt(la & sl))
-check("the-widened-policy-alone-does-reach-them", bool(wp & sl), "the experiment is meaningful only if the policy alone would allow them")
+one = lambda k: next(iter(f[k])) if len(f[k]) == 1 else None
+# the shifted boot, edu after the server: a stamp from the quiet boot is refused, a regenerated stamp and policy work
+check("launcher-refuses-edu-with-a-stale-stamp", one("A-stale-rc") == "125" and one("A-stale-ran") == "0" and one("A-stale-msg") == "1", "rc %s, driver output lines %s" % (fmt(f["A-stale-rc"]), fmt(f["A-stale-ran"])))
+check("launcher-starts-edu-with-the-regenerated-stamp", one("A-fresh-rc") == "0" and one("A-fresh-pass") == "1")
+check("regenerated-edu-policy-works-in-the-shifted-boot", one("A-regen-pass") == "1")
+check("typed-edu-driver-attaches-only-its-own-live-vector", f["A-regen-attached"] == f["edu-live"] and len(f["edu-live"]) == 1, "attachable %s, live %s" % (fmt(f["A-regen-attached"]), fmt(f["edu-live"])))
+check("typed-edu-driver-cannot-attach-the-servers-vectors", not (f["A-regen-attached"] & f["server-live"]), "reachable %s" % fmt(f["A-regen-attached"] & f["server-live"]))
+# the shifted boot the other way round, edu first, the server after: the same for qcel-server
+check("launcher-refuses-the-server-with-a-stale-stamp", one("B-stale-rc") == "125" and one("B-stale-ran") == "0" and one("B-stale-msg") == "1", "rc %s, driver output lines %s" % (fmt(f["B-stale-rc"]), fmt(f["B-stale-ran"])))
+check("launcher-starts-the-server-with-the-regenerated-stamp", one("B-fresh-rc") == "0" and one("B-fresh-pass") == "1")
+check("regenerated-server-policy-works-in-the-shifted-boot", one("B-regen-pass") == "1")
+check("typed-server-attaches-only-its-own-live-vectors", f["B-regen-attached"] == f["B-server-live"] and len(f["B-server-live"]) == 3, "attachable %s, live %s" % (fmt(f["B-regen-attached"]), fmt(f["B-server-live"])))
+check("typed-server-cannot-attach-edus-vector", not (f["B-regen-attached"] & f["B-edu-live"]), "reachable %s" % fmt(f["B-regen-attached"] & f["B-edu-live"]))
 sys.exit(1 if bad else 0)
 ' > "$work/shift.txt"; shift_rc=$?
 cat "$work/shift.txt"

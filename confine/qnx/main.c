@@ -4,6 +4,7 @@
  *   qcel-confine --plan <manifest>                   print the plan for the live device (QNX target)
  *   qcel-confine --secpol <manifest> --facts <file> [--stamp <out>]
  *                                                    print the secpol fragment (any host); --stamp also writes the facts stamp
+ *   qcel-confine --write-stamp <manifest> <out>        write the stamp of the device's LIVE facts (QNX target)
  *   qcel-confine --verify-stamp <manifest> --facts <file> <stamp>
  *                                                    check a stamp against facts (any host): exit 0, or 125 with the reason
  * A manifest that names a stamp ([security] stamp) is launched only if the device's live facts give exactly that stamp.
@@ -148,6 +149,18 @@ int main(int argc, char **argv)
         return check_stamp(&m, &p, argv[5]);
     }
 #ifdef __QNXNTO__
+    if (argc == 4 && !strcmp(argv[1], "--write-stamp")) {
+        static char st[QCEL_STAMP_MAX + 1];
+        FILE *sf;
+        int sn;
+        if (load_manifest(argv[2], &m) || qcel_resolve_facts(&m, &f) || make_plan(&m, &f, &p)) return 2;
+        sn = qcel_stamp_render(&m, &p, st, sizeof st);
+        if (sn < 0 || !(sf = fopen(argv[3], "wb")) || fwrite(st, 1, (size_t)sn, sf) != (size_t)sn || fclose(sf) != 0) {
+            fprintf(stderr, "qcel-confine: cannot write the stamp %s\n", argv[3]);
+            return 2;
+        }
+        return 0;
+    }
     if (argc == 3 && !strcmp(argv[1], "--plan")) {
         int bad;
         if (load_manifest(argv[2], &m) || qcel_resolve_facts(&m, &f)) return 2;
@@ -166,6 +179,7 @@ int main(int argc, char **argv)
     fprintf(stderr, "usage: qcel-confine <manifest> -- <driver> [args...]\n"
                     "       qcel-confine --plan <manifest>\n"
                     "       qcel-confine --secpol <manifest> --facts <file> [--stamp <out>]\n"
+                    "       qcel-confine --write-stamp <manifest> <out>\n"
                     "       qcel-confine --verify-stamp <manifest> --facts <file> <stamp>\n");
     return 2;
 }

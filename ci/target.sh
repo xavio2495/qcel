@@ -77,6 +77,7 @@ checks=(
   "x2-exit-status|/proc/boot/qcel-confine /proc/boot/x2_edu.manifest -- /proc/boot/x2_confine_launch exit 7; [ \$? -eq 7 ]"
   "x2-sigterm-forwarded|/proc/boot/qcel-confine /proc/boot/x2_edu.manifest -- /proc/boot/x2_confine_launch wait & l=\$!; sleep 2; kill -TERM \$l; wait \$l; [ \$? -eq 143 ]"
   "x2-refuses-bad-manifest|/proc/boot/qcel-confine /proc/boot/none.manifest -- /proc/boot/x2_confine_launch exit 0; [ \$? -eq 125 ]"
+  "o4-launcher-refuses-when-the-facts-moved|ksh /proc/boot/o4_stamp.sh | tee /tmp/o4s.out | grep -q '^STAMP result: PASS'"
   "o4-second-driver-under-qcel-confine|ksh /proc/boot/o4_edu.sh | tee /tmp/o4.out | grep -q '^O4 result: PASS'"
   "x2-confined-server-selftest|/proc/boot/qcel-confine /proc/boot/x2_simnpu.manifest -- /proc/boot/qcel-server --manifest /proc/boot/x2_simnpu.manifest --selftest 10000 | grep -q '^SELFTEST PASS'"
   "x2-confined-server-devctl|/proc/boot/qcel-confine /proc/boot/x2_simnpu.manifest -- /proc/boot/qcel-server --manifest /proc/boot/x2_simnpu.manifest & sleep 3; /proc/boot/m2_devctl; rc=\$?; slay -f qcel-server; exit \$rc"
