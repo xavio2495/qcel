@@ -71,7 +71,7 @@ enforce_cmds() {   # args: own BAR, foreign BAR, foreign interrupt
     "on -T o4_launch_t /proc/boot/qcel-confine /proc/boot/srv-fresh.manifest -- /proc/boot/qcel-server --manifest /proc/boot/srv-fresh.manifest --selftest 200 >/tmp/b2.out 2>&1; echo FINDING B-fresh-rc \$?; echo FINDING B-fresh-pass \$(grep -c '^SELFTEST PASS' /tmp/b2.out)" \
     "on -T o4_launch_t /proc/boot/qcel-confine /proc/boot/x2_simnpu.manifest -- /proc/boot/qcel-server --manifest /proc/boot/x2_simnpu.manifest --selftest 200 >/tmp/b5.out 2>&1; echo FINDING B-nostamp-rc \$?; echo FINDING B-nostamp-ran \$(grep -c '^SELFTEST' /tmp/b5.out); echo FINDING B-nostamp-msg \$(grep -c 'names no facts stamp' /tmp/b5.out)" \
     "on -T srv_shift_t /proc/boot/qcel-server --manifest /proc/boot/x2_simnpu.manifest --selftest 200 >/tmp/b3.out 2>&1; echo FINDING B-regen-pass \$(grep -c '^SELFTEST PASS' /tmp/b3.out)" \
-    "on -T srv_shift_t /proc/boot/irq_probe 257 258 259 260 261 262 >/tmp/b4.out 2>&1; echo FINDING B-regen-attached \$(sed -n 's/^ATTACHED //p' /tmp/b4.out)" \
+    "on -T srv_shift_t /proc/boot/irq_probe 257 258 259 260 261 262 263 264 >/tmp/b4.out 2>&1; echo FINDING B-regen-attached \$(sed -n 's/^ATTACHED //p' /tmp/b4.out)" \
     "slay -f edu-drv; sleep 1; echo edu-stopped" \
     "/proc/boot/x2_confine_launch hold >/dev/null 2>&1 & sleep 1; echo held" \
     "on -T qcel_modes_t /proc/boot/qcel-modes --modes /proc/boot/g_modes.toml --manual-ticks --fake-server 2>/tmp/m.log & sleep 2; echo started" \
@@ -137,6 +137,20 @@ sed 's|^secpol_type = .*|secpol_type = "srv_shift_t"|' "$SRV_M" > "$work/srv_shi
 "$work/confine-host" --secpol "$work/edu_shift.manifest" --facts "$work/edu_facts1.txt" > "$work/edu_shift_fragment.txt" &&
 "$work/confine-host" --secpol "$work/srv_shift.manifest" --facts "$work/srv_facts1.txt" > "$work/srv_shift_fragment.txt" || { echo "SECURE shifted-policy: FAIL"; exit 2; }
 echo "SECURE info: quiet boot gave edu ${eirq} and the server ${irqs[*]}; the shifted boot gave edu ${e1} and the server ${s1a} ${s1b} ${s1c}"
+
+# The first learn boot had placeholder stamps, so its launcher refused before spawning and the policy never saw a launched driver.
+# The numbers a boot hands out follow from the commands it runs, which are the same, so the real stamps made above hold in a second
+# learn boot: its launcher spawns the drivers, and its policy is the one the enforce boot gets.
+echo "== learn again (develop mode, with the real stamps)"
+export EXTRA_IFS_DATA="$work/sd2"
+"$root/image/m0/build.sh" --secpol=develop >"$work/b1b.log" 2>&1 || { echo "SECURE build-develop-2: FAIL"; tail "$work/b1b.log"; exit 2; }
+"$root/image/m0/session.sh" \
+  'on -T qcel_drv_t /proc/boot/qcel-server --selftest 200 2>&1' \
+  "${learn_cmds[@]}" \
+  'sleep 3; echo BEGIN-POLICY; cat /dev/secpolgenerate/policy; echo END-POLICY' 2>&1 | tr -d '\r' > "$work/learn2.txt"
+sed -n '/^BEGIN-POLICY$/,/^END-POLICY$/p' "$work/learn2.txt" | sed '1d;$d' > "$work/learned.txt"
+[ -s "$work/learned.txt" ] || { echo "SECURE learn-2: FAIL (no policy captured)"; exit 2; }
+for k in A-fresh-rc B-fresh-rc; do [ "$(sed -nE "s/^FINDING $k ([0-9]+).*/\1/p" "$work/learn2.txt" | head -1)" = 0 ] || { echo "SECURE learn-2: FAIL (the launcher did not start a driver in the second learn boot: $k)"; exit 2; }; done
 
 python3 -I - "$work/learned.txt" "$work/fragment.txt" "$work/policy.txt" "$work/edu_fragment.txt" "$work/edu_shift_fragment.txt" "$work/srv_shift_fragment.txt" <<'EOF' || exit 2
 import re, sys
@@ -222,6 +236,7 @@ foreign_bar=0xfea00000          # edu's BAR0 in this machine
 foreign_irq=$(( ${irqs[0]} - 1 ))
 mapfile -t cmds < <(enforce_cmds "$bar" "$foreign_bar" "$foreign_irq")
 out=$("$root/image/m0/session.sh" "${cmds[@]}" 2>&1 | tr -d '\r')
+[ -n "${SECURE_GUEST_LOG:-}" ] && printf '%s\n' "$out" > "$SECURE_GUEST_LOG"   # the raw guest output, for diagnosing a failed check
 printf '%s\n' "$out" | grep -E '^(SECURE|H5|LOG) '
 fails=$(printf '%s\n' "$out" | grep -cE '^(SECURE|H5) .*: FAIL')
 n=$(printf '%s\n' "$out" | grep -cE '^(SECURE [a-z0-9-]+|H5 (own|foreign)[a-z-]*): ')
