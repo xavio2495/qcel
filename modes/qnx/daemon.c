@@ -136,6 +136,18 @@ static void push_profiles(void)
     }
 }
 
+/* The server was restarted and is back on its defaults: give it again the configuration in force and the current mode's profiles.
+   Runs inside a server call, with the daemon's lock held. */
+static void on_server_back(void)
+{
+    int rc;
+    if (!cfg.server[0]) return;
+    rc = srv_apply(NULL, &ctl.cfg);
+    qcel_log(rc ? SLOG2_ERROR : SLOG2_INFO, "after the server restart: configuration of mode %s %s%s%s", mf.mode[ctl.cur].name,
+             rc ? "could not be re-applied (" : "re-applied", rc ? strerror(rc) : "", rc ? ")" : "");
+    push_profiles();
+}
+
 /* ---- the signed profile set ---- */
 static char ps_note[300];
 static uint64_t ps_version;
@@ -476,8 +488,8 @@ static int on_thermal_pulse(message_context_t *ctp, int code, unsigned flags, vo
     int hot = 0;
     uint32_t temp = 0;
     (void)ctp; (void)code; (void)flags; (void)handle;
-    if (srv_thermal(&hot, &temp) != 0) return 0;
-    pthread_mutex_lock(&lk);
+    pthread_mutex_lock(&lk);   /* held across the server call: a reconnect inside it re-applies the configuration */
+    if (srv_thermal(&hot, &temp) != 0) { pthread_mutex_unlock(&lk); return 0; }
     qcel_ctl_thermal_flag(&ctl, hot, tick);
     after_input();
     pthread_mutex_unlock(&lk);
@@ -495,6 +507,7 @@ static void *timer_thread(void *arg)
     for (;;) {
         nanosleep(&ts, NULL);
         pthread_mutex_lock(&lk);
+        if (cfg.server[0]) srv_check();   /* notices a restarted server */
         do_tick(1);
         pthread_mutex_unlock(&lk);
     }
@@ -625,6 +638,7 @@ int main(int argc, char **argv)
         rc = srv_open(cfg.server);
         if (rc) { fprintf(stderr, "qcel-modes: cannot open %s: %s\n", cfg.server, strerror(rc)); return 1; }
         ops.admit = srv_admit; ops.apply = srv_apply; ops.shed = srv_shed; ops.at_risk = srv_at_risk;
+        srv_set_reconnect_hook(on_server_back);
     }
     /* Profiles come only from a signed set. A production daemon takes no profile tables from the mode file at all; a test
        build does, for the tests that predate signing, but never alongside a configured signed set. */

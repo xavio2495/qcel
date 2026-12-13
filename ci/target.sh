@@ -87,6 +87,7 @@ checks=(
   "x2-confined-server-selftest|/proc/boot/qcel-confine /tmp/x2stamps/x2_simnpu.manifest -- /proc/boot/qcel-server --manifest /proc/boot/x2_simnpu.manifest --selftest 10000 | grep -q '^SELFTEST PASS'"
   "x2-confined-server-devctl|/proc/boot/qcel-confine /tmp/x2stamps/x2_simnpu.manifest -- /proc/boot/qcel-server --manifest /proc/boot/x2_simnpu.manifest & w; /proc/boot/m2_devctl; rc=\$?; slay -f qcel-server; exit \$rc"
   "g-modes-daemon|ksh /proc/boot/g_modes.sh | tee /tmp/gm.out | grep -q '^GMODES result: PASS'"
+  "g12-modes-daemon-reconnects-after-a-server-restart|ksh /proc/boot/g_restart.sh | tee /tmp/grst.out | grep -q '^GRESTART result: PASS'"
   "g-modes-real-server|ksh /proc/boot/g_real.sh | tee /tmp/greal.out | grep -q '^GREAL result: PASS'"
   "g13-signed-profiles|ksh /proc/boot/g_signed.sh | tee /tmp/gsig.out | grep -q '^GSIGNED result: PASS'"
 )

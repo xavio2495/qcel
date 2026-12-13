@@ -144,6 +144,7 @@ echo "[perms=0644] g_modes.toml=$repo/tests/target/g_modes.toml" >> "$vm/local/s
 echo "[perms=0755] g_signed.sh=$repo/tests/target/g_signed.sh" >> "$vm/local/snippets/ifs_files.custom.tests"
 echo "[perms=0755] g_real.sh=$repo/tests/target/g_real.sh" >> "$vm/local/snippets/ifs_files.custom.tests"
 echo "[perms=0644] g_real.toml=$repo/tests/target/g_real.toml" >> "$vm/local/snippets/ifs_files.custom.tests"
+echo "[perms=0755] g_restart.sh=$repo/tests/target/g_restart.sh" >> "$vm/local/snippets/ifs_files.custom.tests"
 echo "[perms=0644] g_signed.toml=$repo/tests/target/g_signed.toml" >> "$vm/local/snippets/ifs_files.custom.tests"
 echo "[perms=0644] g_typed.toml=$repo/tests/target/g_typed.toml" >> "$vm/local/snippets/ifs_files.custom.tests"
 echo "[perms=0644] g_prod.toml=$repo/tests/target/g_prod.toml" >> "$vm/local/snippets/ifs_files.custom.tests"
