@@ -89,14 +89,16 @@ uint64_t qcel_eff_max_job(struct qcel_server *s, int slot)
 {
     const struct qcel_prof *p = profile_of(s, slot);
     uint64_t v = s->cfg.max_job_cycles;
-    if (p && (p->mask & QCEL_PROF_MAX_JOB) && p->max_job_cycles >= 1) v = p->max_job_cycles > s->env.job_max ? s->env.job_max : p->max_job_cycles;
+    if (p && (p->mask & QCEL_PROF_MAX_JOB) && p->max_job_cycles >= 1 && p->max_job_cycles < v) v = p->max_job_cycles;   /* a profile only tightens the mode's cap */
     return v;
 }
 
 uint64_t qcel_eff_batch_ns(struct qcel_server *s, int slot)
 {
     const struct qcel_prof *p = profile_of(s, slot);
-    return (p && (p->mask & QCEL_PROF_BATCH)) ? p->batch_ns : s->cfg.batch_window_ns;
+    uint64_t v = s->cfg.batch_window_ns;
+    if (p && (p->mask & QCEL_PROF_BATCH) && p->batch_ns < v) v = p->batch_ns;                                            /* likewise the batch window */
+    return v;
 }
 
 int qcel_profile_set_op(struct qcel_server *s, const qcel_profile_t *p)
@@ -105,6 +107,15 @@ int qcel_profile_set_op(struct qcel_server *s, const qcel_profile_t *p)
     int rc = 0;
     if (memchr(p->type, 0, sizeof p->type) == NULL || p->type[0] == '\0' || (p->present_mask & ~15u)) return EINVAL;
     pthread_mutex_lock(&s->lock);
+    if (((p->present_mask & QCEL_PROF_MAX_JOB) && p->max_job_cycles > s->cfg.max_job_cycles) ||
+        ((p->present_mask & QCEL_PROF_BATCH) && p->batch_window_ns > s->cfg.batch_window_ns)) {
+        /* admission counted on the mode's job size and batch window: a profile may only lower them */
+        qcel_log(SLOG2_WARNING, "profile %.47s refused: it loosens the mode's limits (job %llu > %llu or batch %llu > %llu)", p->type,
+                 (unsigned long long)p->max_job_cycles, (unsigned long long)s->cfg.max_job_cycles,
+                 (unsigned long long)p->batch_window_ns, (unsigned long long)s->cfg.batch_window_ns);
+        pthread_mutex_unlock(&s->lock);
+        return EINVAL;
+    }
     for (i = 0; i < QCEL_MAX_PROFILES; i++) {
         if (s->profiles[i].used && !strcmp(s->profiles[i].type, p->type)) { slot = i; break; }
         if (!s->profiles[i].used && slot == QCEL_MAX_PROFILES) slot = i;

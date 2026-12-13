@@ -121,6 +121,21 @@ int main(int argc, char **argv)
     cfg = cur.cfg; cfg.queue_depth = 5;
     report("above-manifest-ceiling-refused", qcel_config_set(fd, &cfg, &now) == EINVAL, "");
 
+    /* a profile may only tighten: the mode's job size and batch window are the ceiling admission counted on */
+    {
+        qcel_profile_t pr;
+        memset(&pr, 0, sizeof pr); strcpy(pr.type, "tight_t");
+        pr.present_mask = QCEL_PROF_MAX_JOB; pr.max_job_cycles = cur.cfg.max_job_cycles + 1;
+        report("profile-above-the-mode-job-size-refused", qcel_profile_set(fd, &pr) == EINVAL, "");
+        pr.present_mask = QCEL_PROF_BATCH; pr.max_job_cycles = 0; pr.batch_window_ns = cur.cfg.batch_window_ns + 1;
+        report("profile-above-the-mode-batch-window-refused", qcel_profile_set(fd, &pr) == EINVAL, "");
+        pr.present_mask = QCEL_PROF_MAX_JOB | QCEL_PROF_BATCH; pr.max_job_cycles = cur.cfg.max_job_cycles; pr.batch_window_ns = cur.cfg.batch_window_ns;
+        report("profile-equal-to-the-mode-accepted", qcel_profile_set(fd, &pr) == 0, "");
+        pr.present_mask = QCEL_PROF_MAX_JOB; pr.max_job_cycles = cur.cfg.max_job_cycles / 2;
+        report("profile-below-the-mode-accepted", qcel_profile_set(fd, &pr) == 0, "");
+        report("profiles-cleared", qcel_profile_clear(fd) == 0, "");
+    }
+
     /* restore the wide configuration for the rest */
     cfg = cur.cfg; cfg.queue_depth = 4; cfg.max_job_cycles = 2000000; cfg.clk_div = 1;
     report("restore", qcel_config_set(fd, &cfg, &cur) == 0, "");
