@@ -94,13 +94,18 @@ for c in "${checks[@]}"; do
   else
     # Every check starts clean: no driver or daemon left over from an earlier check, /dev/qcel/0 free.
   clean='slay -f qcel-server qcel-server-prod qcel-modes qcel-confine >/dev/null 2>&1; n=0; while [ -e /dev/qcel/0 ] && [ $n -lt 10 ]; do sleep 1; n=$((n+1)); done'
-  cmds+=("$clean; ( $cmd ) >/dev/null 2>&1; echo \"TARGET $name: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"")
+  # A failing check shows its last lines, so an intermittent failure leaves evidence.
+  cmds+=("$clean; ( $cmd ) >/tmp/chk.out 2>&1; r=\$?; echo \"TARGET $name: \$( [ \$r -eq 0 ] && echo PASS || echo FAIL )\"; [ \$r -eq 0 ] || tail -15 /tmp/chk.out")
   fi
 done
 
 out=$("$root/image/m0/session.sh" --timeout 900 "${cmds[@]}" 2>&1)
 status=$?
 printf '%s\n' "$out" | grep -E '^TARGET '
+if printf '%s\n' "$out" | grep -qE '^TARGET .*: FAIL'; then
+  mkdir -p "$root/build"; printf '%s\n' "$out" > "$root/build/target-last-fail.log"
+  echo "TARGET failure output: $root/build/target-last-fail.log"
+fi
 fails=$(printf '%s\n' "$out" | grep -cE '^TARGET .*: (FAIL|XPASS)')
 total=$(printf '%s\n' "$out" | grep -c '^TARGET ')
 if [ "$status" -eq 2 ] || [ "$total" -ne "${#checks[@]}" ]; then

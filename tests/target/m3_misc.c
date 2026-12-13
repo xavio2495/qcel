@@ -102,7 +102,11 @@ int main(void)
             printf("M3 setup: FAIL import for cancel\n");
             return 2;
         }
-        for (round = 0; round < 50 && canceled == 0 && !bad; round++) { /* the device is fast: retry until a job is caught queued */
+        /* The first job of each round hangs the device (test hook), so the rest wait in the driver's queue until the
+           watchdog resets it: the cancels find queued jobs however fast the device or slow the guest. Retried in case
+           the reset still lands first. */
+        for (round = 0; round < 50 && canceled == 0 && !bad; round++) {
+        if (qcel_test(a, QCEL_TEST_HANG, 0)) { printf("M3 cancel setup: HANG hook refused\n"); return 2; }
         for (i = 0; i < 24; i++) {
             memset(&r, 0, sizeof r);
             r.op = QCEL_OP_GEMM_INT8;
