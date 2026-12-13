@@ -75,6 +75,9 @@ checks=(
 cmds=()
 for c in "${checks[@]}"; do
   name=${c%%|*}; cmd=${c#*|}
+  # The guest console drops commands much over 1 KB and the session dies with it; longer checks belong in a
+  # script in the image. Refuse up front with the check's name instead of losing the rest of the run.
+  if [ ${#cmd} -gt 900 ]; then echo "TARGET harness: FAIL (check $name is ${#cmd} characters; move it into a script)"; exit 2; fi
   # A subshell per check, so a failing check cannot take the console session down with it.
   # xfail-* checks are known to fail until the work they wait for lands: XFAIL is fine, XPASS means flip them
   if [[ $name == xfail-* ]]; then
