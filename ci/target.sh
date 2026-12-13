@@ -69,6 +69,7 @@ checks=(
   "n5-asio-n-jobs-n-completions-once|/proc/boot/qcel-server & sleep 2; /proc/boot/n5_asio | tee /tmp/n5.out | grep -q '^N5 asio: PASS'; rc=\$?; slay -f qcel-server; exit \$rc"
   "n3-ggml-toy-model-matmuls-offloaded|/proc/boot/qcel-server --manifest /proc/boot/m8_modes.manifest & sleep 2; /proc/boot/n3_ggml | tee /tmp/n3.out | grep -q '^N3 ggml: PASS'; rc=\$?; slay -f qcel-server; exit \$rc"
   "n1-tflite-toy-model-fc-offloaded|/proc/boot/qcel-server --manifest /proc/boot/m8_modes.manifest & sleep 2; /proc/boot/n1_tflite | tee /tmp/n1.out | grep -q '^N1 tflite: PASS'; rc=\$?; slay -f qcel-server; exit \$rc"
+  "n2-ort-toy-model-matmulinteger-offloaded|/proc/boot/qcel-server --manifest /proc/boot/m8_modes.manifest & sleep 2; /proc/boot/n2_ort | tee /tmp/n2.out | grep -q '^N2 ort: PASS'; rc=\$?; slay -f qcel-server; exit \$rc"
   "m5-priority-10-vs-40-bound|/proc/boot/qcel-server & sleep 2; /proc/boot/m3_load 10000 10 8 wait low & p=\$!; /proc/boot/m3_load 10000 40 8 wait high; r1=\$?; wait \$p; r2=\$?; slay -f qcel-server; exit \$((r1|r2))"
   "x2-msi-vectors-stable|/proc/boot/x2_msi_stability detach"
   "x2-ranges-single-call|/proc/boot/x2_ranges"

@@ -79,6 +79,19 @@ qcc -Vgcc_ntox86_64_gpp -std=gnu++17 -Wall -Wextra -Werror -O2 -fstack-protector
     -isystem "$ggml_src/include" -isystem "$ggml_src/src" -o "$vm/bin/n3_ggml" "$repo/tests/target/n3_ggml.cpp" "$repo/lib/ggml/qcel_ggml.cpp" \
     "$repo/lib/qcel_gemm_qnx.cpp" "$vm/bin/libqcel.o" "$ggml_b/src/libggml.a" "$ggml_b/src/libggml-cpu.a" "$ggml_b/src/libggml-base.a" -lsocket
 echo "[perms=0755] n3_ggml=$vm/bin/n3_ggml" >> "$vm/local/snippets/ifs_files.custom.tests"
+# The ONNX Runtime provider example (N2): ONNX Runtime 1.24.4 is built from the pinned source for QNX with its QNX patch and its
+# archive dependencies taken from the SHA-256 lock (no network during the build). The provider is a plugin library that ORT loads.
+read -r ort_src ort_b <<EOT
+$("$repo/third_party/build-ort.sh" qnx | tail -n 1)
+EOT
+ort_inc="$ort_src/include/onnxruntime/core/session"
+qcc -Vgcc_ntox86_64_gpp -std=gnu++17 -Wall -Wextra -Werror -O2 -fPIC -shared -fvisibility=hidden -D_QNX_SOURCE -isystem "$ort_inc" \
+    -o "$vm/bin/libqcel_ort_ep.so" "$repo/lib/ort/qcel_ort_ep.cc"
+qcc -Vgcc_ntox86_64_gpp -std=gnu++17 -lang-c++ -Wall -Wextra -Werror -O2 -D_QNX_SOURCE -isystem "$ort_inc" \
+    -o "$vm/bin/n2_ort" "$repo/tests/target/n2_ort.cc" "$repo/lib/qcel_gemm_qnx.cpp" "$vm/bin/libqcel.o" -L"$ort_b" -lonnxruntime -lsocket
+echo "[perms=0755] n2_ort=$vm/bin/n2_ort" >> "$vm/local/snippets/ifs_files.custom.tests"
+echo "[perms=0755] libqcel_ort_ep.so=$vm/bin/libqcel_ort_ep.so" >> "$vm/local/snippets/ifs_files.custom.tests"
+echo "[perms=0755] libonnxruntime.so.1=$ort_b/libonnxruntime.so.1.24.4" >> "$vm/local/snippets/ifs_files.custom.tests"
 # The TFLite delegate example (N1): TensorFlow 2.21.0 is fetched with a pinned checksum and built from source for QNX (static, no
 # XNNPACK), with a host flatc built first from the same tree.
 tflite_b=$("$repo/third_party/build-tflite.sh" qnx n1_tflite | tail -n 1)

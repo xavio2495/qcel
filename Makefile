@@ -48,6 +48,15 @@ tflite-test:
 	@command -v cmake >/dev/null && command -v ninja >/dev/null && third_party/fetch.sh tflite >/dev/null 2>&1 || { echo "tflite-test: SKIPPED (needs network once, cmake and ninja)"; exit 0; }; \
 	set -e; sh tests/host/tflite_lock_test.sh; b=$$(third_party/build-tflite.sh host | tail -n 1); $$b/test_tflite
 
+# ONNX Runtime provider (a plugin library) against ORT's CPU provider on a toy int8 network, device emulated in software; the host ORT is
+# Microsoft's prebuilt 1.24.4 release, pinned by checksum
+ort-test:
+	@command -v g++ >/dev/null && ort=$$(third_party/fetch.sh ort-host 2>/dev/null) || { echo "ort-test: SKIPPED (needs network once)"; exit 0; }; \
+	set -e; sh tests/host/ort_lock_test.sh; mkdir -p build; \
+	g++ -std=c++17 -Wall -Wextra -Werror -O2 -fPIC -shared -fvisibility=hidden -I$$ort/include -o build/libqcel_ort_ep.so lib/ort/qcel_ort_ep.cc -L$$ort/lib -lonnxruntime -Wl,-rpath,$$ort/lib; \
+	g++ -std=c++17 -Wall -Wextra -Werror -O2 -I$$ort/include -o build/test_ort tests/host/test_ort.cc -L$$ort/lib -lonnxruntime -ldl -Wl,-rpath,$$ort/lib; \
+	build/test_ort $(CURDIR)/build/libqcel_ort_ep.so
+
 cli-test: build/qcel-confine-host build/qcel-tune $(SIGN_BIN)
 	@build/qcel-confine-host --secpol tests/host/golden/edu.manifest --facts tests/host/golden/facts_edu.txt | diff - tests/host/golden/secpol_edu.txt
 	@echo "cli: ok (--secpol matches golden)"
@@ -123,4 +132,4 @@ cppcheck:
 clean:
 	rm -rf build
 
-.PHONY: tflite-test ggml-test asio-test ossl-test ossl-rpc-test cli-test fuzz-long fuzz-smoke sanitize test cppcheck clean
+.PHONY: ort-test tflite-test ggml-test asio-test ossl-test ossl-rpc-test cli-test fuzz-long fuzz-smoke sanitize test cppcheck clean
