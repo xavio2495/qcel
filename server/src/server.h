@@ -40,7 +40,7 @@ struct qcel_ctxrec {
     uint8_t used, closing, has_event, killed, controller, ident_ok;
     char type_name[48];       /* the client's security type, "" when there is no policy */
     uint32_t type_id, uid;
-    uint32_t id;
+    qcel_ctx_id_t id;
     pid_t pid;                 /* client process, for the fault log */
     unsigned nbufs, njobs, running;
     struct sigevent ev;
@@ -100,7 +100,8 @@ struct qcel_server {
     struct qcel_jobrec jobs[QCEL_MAX_JOBS];
     qcel_queue queue;
     uint64_t next_job_id, imported_bytes, sg_busy;
-    uint32_t next_buf_id, next_ctx_id;
+    uint32_t next_buf_id;
+    qcel_ctx_id_t next_ctx_id;
     struct corral_dmabuf sg;    /* scatter-gather tables, one set per in-flight slot */
     /* accelerator modes */
     qcel_cfg cfg, pending_cfg;   /* in force; waiting for a job boundary */

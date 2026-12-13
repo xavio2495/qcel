@@ -38,7 +38,8 @@ int qcel_ctx_open(struct qcel_server *s, int *slot)
         if (!s->ctx[i].used) {
             memset(&s->ctx[i], 0, sizeof s->ctx[i]);
             s->ctx[i].used = 1;
-            s->ctx[i].id = ++s->next_ctx_id; /* 64-bit, starts at 1, never wraps in practice */
+            s->ctx[i].id = qcel_ctx_id_next(&s->next_ctx_id);
+            if (!s->ctx[i].id) { s->ctx[i].used = 0; break; }   /* ids used up: refuse, never reuse one */
             *slot = i;
             rc = 0;
             break;

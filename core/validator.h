@@ -19,9 +19,16 @@ enum {
     QCEL_E_UNSCHED = -8 /* no response-time bound within the deadline */
 };
 
+/* A client context's identity. 64 bits, never 0, never reused within a run: buffers are tied to their owner by this value, so a
+   32-bit counter that wrapped would hand a new client the id of a live one. */
+typedef uint64_t qcel_ctx_id_t;
+
+/* The next id from *counter (which starts at 0), or 0 once the counter is used up (about 2^64 opens: not reachable). */
+qcel_ctx_id_t qcel_ctx_id_next(qcel_ctx_id_t *counter);
+
 typedef struct {
     uint32_t id;
-    uint64_t ctx;     /* never 0 */
+    qcel_ctx_id_t ctx;     /* never 0 */
     uint64_t size;
     uint8_t used;
 } qcel_buf;
