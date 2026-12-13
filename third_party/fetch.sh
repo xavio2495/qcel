@@ -3,9 +3,11 @@
 # extracted or used. Nothing fetched is ever committed (it lands in third_party/.cache, which is ignored and survives make clean),
 # the way simnpu pins QEMU.
 #   third_party/fetch.sh asio       prints the include directory of standalone Asio
+#   third_party/fetch.sh ggml       prints the root of the ggml source tree
 #
 # Asio 1.30.2, Boost Software License 1.0 (https://www.boost.org/LICENSE_1_0.txt), copyright Christopher M. Kohlhoff.
 # It is header-only; qcel's adapter in lib/asio only includes it, and the licence travels with the downloaded tree.
+# ggml 1.2.0, MIT licence (copyright the ggml authors); built from source as a static library, never vendored.
 set -euo pipefail
 what=${1:-}
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -18,9 +20,17 @@ case "$what" in
     top=asio-asio-1-30-2
     inc=$dest/$name/asio/include
     ;;
-  *) echo "usage: fetch.sh asio" >&2; exit 2;;
+  ggml)
+    name=ggml-1.2.0
+    url=https://github.com/ggml-org/ggml/archive/refs/tags/v1.2.0.tar.gz
+    sha=ed0e3f032e719572b14b420f4c01b16ac3cc38e8164c2ed4e0f7ea126102db42
+    top=ggml-1.2.0
+    inc=$dest/$name/include/ggml.h
+    ;;
+  *) echo "usage: fetch.sh asio|ggml" >&2; exit 2;;
 esac
-if [ -f "$inc/asio.hpp" ] && [ -f "$dest/$name/.verified" ]; then echo "$inc"; exit 0; fi
+out=$inc; [ "$what" = ggml ] && out=$dest/$name
+if [ -e "$inc/asio.hpp" -o -e "$inc" ] && [ -f "$dest/$name/.verified" ]; then echo "$out"; exit 0; fi
 mkdir -p "$dest"
 tmp=$(mktemp -d "$dest/.fetch.XXXXXX"); trap 'rm -rf "$tmp"' EXIT
 curl -fsSL --retry 2 --max-time 300 -o "$tmp/src.tar.gz" "$url"
@@ -30,4 +40,4 @@ tar -C "$tmp/x" -xzf "$tmp/src.tar.gz"
 rm -rf "${dest:?}/$name"
 mv "$tmp/x/$top" "$dest/$name"
 touch "$dest/$name/.verified"
-echo "$inc"
+echo "$out"
