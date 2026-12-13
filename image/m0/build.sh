@@ -61,16 +61,9 @@ echo "[perms=0755] n5_asio=$vm/bin/n5_asio" >> "$vm/local/snippets/ifs_files.cus
 # The ggml backend example (N3). ggml is fetched with a pinned checksum and built from source for QNX (static, CPU only, no SIMD so its
 # CPU path is the portable one). QNX has no _SC_PHYS_PAGES, which only ggml's memory report uses; our patch makes that report say
 # "unknown" (0) instead of a wrong figure. The patch goes onto a copy, so the verified download stays untouched.
-ggml_orig=$("$repo/third_party/fetch.sh" ggml)
-ggml_src="$repo/third_party/.cache/ggml-qnx-src"
-mkdir -p "$ggml_src" && cp -a "$ggml_orig/." "$ggml_src/"
-patch -s -p1 -d "$ggml_src" < "$repo/third_party/patches/ggml-qnx-no-phys-pages.patch"
-ggml_b="$repo/third_party/.cache/ggml-qnx-build"
-cmake -S "$ggml_src" -B "$ggml_b" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$repo/third_party/qnx-x86_64.cmake" -DCMAKE_BUILD_TYPE=Release \
-    -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_BUILD_TESTS=OFF -DGGML_BUILD_EXAMPLES=OFF -DGGML_CPU_ALL_VARIANTS=OFF \
-    -DGGML_BACKEND_DL=OFF -DGGML_AVX=OFF -DGGML_AVX2=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF -DGGML_SSE42=OFF \
-    -DCMAKE_CXX_FLAGS="-Vgcc_ntox86_64_gpp" -DCMAKE_C_FLAGS="-Vgcc_ntox86_64" >/dev/null
-ninja -C "$ggml_b" ggml >/dev/null
+read -r ggml_src ggml_b <<EOT
+$("$repo/third_party/build-ggml.sh" qnx | tail -n 1)
+EOT
 qcc -Vgcc_ntox86_64_gpp -std=gnu++17 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 \
     -isystem "$ggml_src/include" -isystem "$ggml_src/src" -o "$vm/bin/n3_ggml" "$repo/tests/target/n3_ggml.cpp" "$repo/lib/ggml/qcel_ggml.cpp" \
     "$repo/lib/ggml/qcel_ggml_qnx.cpp" "$vm/bin/libqcel.o" "$ggml_b/src/libggml.a" "$ggml_b/src/libggml-cpu.a" "$ggml_b/src/libggml-base.a" -lsocket
