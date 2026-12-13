@@ -72,10 +72,10 @@ struct qcel_prof { uint8_t used; char type[48]; uint32_t mask; uint64_t max_job_
 struct qcel_sub { uint8_t used; int ctx_slot; uint32_t kind; struct sigevent ev; rcvid_t rcvid; };
 
 struct qcel_server {
-    struct qcel_hw hw;
+    struct corral_hw hw;
     struct qcel_dev dev;
     qcel_manifest mf;
-    struct qcel_dmabuf ring, cq;
+    struct corral_dmabuf ring, cq;
     pthread_mutex_t lock;     /* guards dev, counters and the ring */
     pthread_cond_t done;      /* signalled after each drain */
     uint64_t blocking_cycles; /* published blocking term B */
@@ -89,7 +89,7 @@ struct qcel_server {
     qcel_queue queue;
     uint64_t next_job_id, imported_bytes, sg_busy;
     uint32_t next_buf_id, next_ctx_id;
-    struct qcel_dmabuf sg;    /* scatter-gather tables, one set per in-flight slot */
+    struct corral_dmabuf sg;    /* scatter-gather tables, one set per in-flight slot */
     /* accelerator modes */
     qcel_cfg cfg, pending_cfg;   /* in force; waiting for a job boundary */
     int has_pending, cfg_rc;

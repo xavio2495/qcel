@@ -1,4 +1,4 @@
-#include "hw.h"
+#include "corral.h"
 #include <errno.h>
 #include <inttypes.h>
 #include <string.h>
@@ -12,25 +12,25 @@
 
 static int fail(const char *what, int err)
 {
-    qcel_log(SLOG2_ERROR, "pci: %s failed (%d)", what, err);
+    corral_log(SLOG2_ERROR, "pci: %s failed (%d)", what, err);
     return err ? -err : -EIO;
 }
 
-int qcel_pci_open(struct qcel_hw *hw, pci_bdf_t bdf, uint16_t vid, uint16_t did, unsigned idx, unsigned want_vectors)
+int corral_pci_open(struct corral_hw *hw, pci_bdf_t bdf, uint16_t vid, uint16_t did, unsigned idx, unsigned want_vectors)
 {
     pci_err_t perr;
     pci_ba_t ba[6];
     pci_cmd_t cmd;
     pci_cap_t cap = NULL;
-    pci_irq_t irq[QCEL_MAX_VECTORS];
-    int nba = 6, nirq = QCEL_MAX_VECTORS, capidx, i;
+    pci_irq_t irq[CORRAL_MAX_VECTORS];
+    int nba = 6, nirq = CORRAL_MAX_VECTORS, capidx, i;
     unsigned supported;
     void *m;
 
     memset(hw, 0, sizeof *hw);
     hw->bdf = bdf != PCI_BDF_NONE ? bdf : pci_device_find(idx, vid, did, PCI_CCODE_ANY);
     if (hw->bdf == PCI_BDF_NONE) return fail("device not found", ENODEV);
-    {   /* whichever way it was named, it must be the device this server has a plug-in for */
+    {   /* whichever way it was named, it must be the device the driver was written for */
         pci_vid_t v = 0; pci_did_t d = 0;
         if (pci_device_read_vid(hw->bdf, &v) != PCI_ERR_OK || pci_device_read_did(hw->bdf, &d) != PCI_ERR_OK ||
             v != vid || d != did) return fail("device is not the expected model", ENODEV);
@@ -61,17 +61,17 @@ int qcel_pci_open(struct qcel_hw *hw, pci_bdf_t bdf, uint16_t vid, uint16_t did,
     if (pci_device_write_cmd(hw->hdl, cmd | PCI_CMD_MEM | PCI_CMD_BUSMASTER | PCI_CMD_INTX_DISABLE, &cmd) != PCI_ERR_OK)
         return fail("write_cmd", EIO);
 
-    if (pci_device_read_irq(hw->hdl, &nirq, irq) != PCI_ERR_OK || nirq < (int)want_vectors || nirq > QCEL_MAX_VECTORS)
+    if (pci_device_read_irq(hw->hdl, &nirq, irq) != PCI_ERR_OK || nirq < (int)want_vectors || nirq > CORRAL_MAX_VECTORS)
         return fail("read_irq", EIO);
     hw->nvec = nirq;
     for (i = 0; i < nirq; i++) hw->irq[i] = (int)irq[i];
 
-    qcel_log(SLOG2_INFO, "pci: device %x:%x.%x BAR0 %#" PRIx64 " len %u, %d MSI vectors",
+    corral_log(SLOG2_INFO, "pci: device %x:%x.%x BAR0 %#" PRIx64 " len %u, %d MSI vectors",
              PCI_BUS(hw->bdf), PCI_DEV(hw->bdf), PCI_FUNC(hw->bdf), hw->bar0_phys, hw->bar0_len, hw->nvec);
     return 0;
 }
 
-void qcel_pci_close(struct qcel_hw *hw)
+void corral_pci_close(struct corral_hw *hw)
 {
     if (hw->bar0) munmap_device_memory((void *)hw->bar0, hw->bar0_len);
     if (hw->hdl) pci_device_detach(hw->hdl);

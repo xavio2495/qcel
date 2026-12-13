@@ -414,7 +414,7 @@ static int wait_until(struct qcel_server *s, uint64_t *counter, uint64_t target)
     return 0;
 }
 
-static int probe_job(struct qcel_server *s, const struct qcel_dmabuf *sg, uint64_t *ok)
+static int probe_job(struct qcel_server *s, const struct corral_dmabuf *sg, uint64_t *ok)
 {
     struct qcel_desc d;
     uint64_t want = s->completed + 1, failed0 = s->failed;
@@ -433,16 +433,16 @@ static int probe_job(struct qcel_server *s, const struct qcel_dmabuf *sg, uint64
    blocked and reported. */
 int qcel_smmu_selftest(struct qcel_server *s)
 {
-    struct qcel_dmabuf data, sg, victim;
+    struct corral_dmabuf data, sg, victim;
     uint8_t *e;
     uint64_t c0, f0, ok = 0, faults0 = 0;
     unsigned t, i;
     int rc, bad = 0, injected;
 
     if (!s->smmu) return 0;
-    rc = qcel_dma_alloc(s->mf.dma_pool, 4096, s->dev.dma_mask_bits, &data);
-    if (!rc) rc = qcel_dma_alloc(s->mf.dma_pool, 4096, s->dev.dma_mask_bits, &sg);
-    if (!rc) rc = qcel_dma_alloc(s->mf.dma_pool, 4096, s->dev.dma_mask_bits, &victim);
+    rc = corral_dma_alloc(s->mf.dma_pool, 4096, s->dev.dma_mask_bits, &data);
+    if (!rc) rc = corral_dma_alloc(s->mf.dma_pool, 4096, s->dev.dma_mask_bits, &sg);
+    if (!rc) rc = corral_dma_alloc(s->mf.dma_pool, 4096, s->dev.dma_mask_bits, &victim);
     if (rc) return rc;
     memset(victim.va, 0xA5, 4096);
     e = sg.va;

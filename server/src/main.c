@@ -46,7 +46,7 @@ static int open_device(struct qcel_server *s)
         qcel_log(SLOG2_ERROR, "manifest: pci selector %s is not supported (segment 0 only)", s->mf.pci);
         return -EINVAL;
     }
-    rc = qcel_pci_open(&s->hw, bdf, (uint16_t)vid, (uint16_t)did, 0, 4);
+    rc = corral_pci_open(&s->hw, bdf, (uint16_t)vid, (uint16_t)did, 0, 4);
     if (rc) return rc;
     s->dev.ops = &qcel_simnpu_ops;
     s->dev.priv = calloc(1, qcel_simnpu_priv_size());
@@ -110,14 +110,14 @@ static int bring_up(struct qcel_server *s, const char *manifest)
 #endif
     if (rc) return rc;
 
-    rc = qcel_dma_alloc(s->mf.dma_pool, RING_ENTRIES * 64u, s->dev.dma_mask_bits, &s->ring);
-    if (!rc) rc = qcel_dma_alloc(s->mf.dma_pool, RING_ENTRIES * 16u, s->dev.dma_mask_bits, &s->cq);
+    rc = corral_dma_alloc(s->mf.dma_pool, RING_ENTRIES * 64u, s->dev.dma_mask_bits, &s->ring);
+    if (!rc) rc = corral_dma_alloc(s->mf.dma_pool, RING_ENTRIES * 16u, s->dev.dma_mask_bits, &s->cq);
     if (rc) { qcel_log(SLOG2_ERROR, "ring allocation failed (%d)", rc); return rc; }
     s->dev.ring_va = s->ring.va; s->dev.ring_bus = s->ring.bus;
     s->dev.cq_va = s->cq.va; s->dev.cq_bus = s->cq.bus;
     /* strict confinement opens only the running job's buffers, so the device runs one job at a time */
     qcel_jobtab_init(&s->dev.jobs, s->mf.strict ? 1 : (s->mf.queue_depth < RING_ENTRIES ? s->mf.queue_depth : RING_ENTRIES - 1));
-    rc = qcel_dma_alloc(s->mf.dma_pool, (size_t)s->dev.jobs.limit * QCEL_SG_SLOT_BYTES, s->dev.dma_mask_bits, &s->sg);
+    rc = corral_dma_alloc(s->mf.dma_pool, (size_t)s->dev.jobs.limit * QCEL_SG_SLOT_BYTES, s->dev.dma_mask_bits, &s->sg);
     if (rc) { qcel_log(SLOG2_ERROR, "scatter-gather memory allocation failed (%d)", rc); return rc; }
     /* the window goes up before anything can start the device (see smmu.c) */
     rc = qcel_smmu_start(s);
@@ -149,7 +149,7 @@ static int start_irqs(struct qcel_server *s)
     if (rpc_on) return 0;      /* the plug-in has its own notifier */
 #endif
     for (i = 0; i < (int)s->mf.irq_count && i < s->hw.nvec; i++) {
-        rc = qcel_irq_start(s->hw.irq[s->mf.irq_first + i], i, (int)s->mf.ist_priority, qcel_on_irq, s);
+        rc = corral_irq_start(s->hw.irq[s->mf.irq_first + i], i, (int)s->mf.ist_priority, qcel_on_irq, s);
         if (rc) return rc;
     }
     return 0;
@@ -158,15 +158,15 @@ static int start_irqs(struct qcel_server *s)
 /* Submits n small RELU jobs through the whole path and waits until every one has completed. */
 static int selftest(struct qcel_server *s, unsigned n)
 {
-    struct qcel_dmabuf data, sg;
+    struct corral_dmabuf data, sg;
     struct qcel_desc d;
     unsigned submitted = 0;
     uint8_t *e;
     uint32_t id;
     int rc;
 
-    rc = qcel_dma_alloc(s->mf.dma_pool, 4096, s->dev.dma_mask_bits, &data);
-    if (!rc) rc = qcel_dma_alloc(s->mf.dma_pool, 4096, s->dev.dma_mask_bits, &sg);
+    rc = corral_dma_alloc(s->mf.dma_pool, 4096, s->dev.dma_mask_bits, &data);
+    if (!rc) rc = corral_dma_alloc(s->mf.dma_pool, 4096, s->dev.dma_mask_bits, &sg);
     if (rc) return rc;
     if (qcel_smmu_map(s, data.bus, 4096, QCEL_DMA_R | QCEL_DMA_W) || qcel_smmu_map(s, sg.bus, 4096, QCEL_DMA_R)) return -EIO;
     /* sg table 0 (in) and 1 (out): one entry each covering 64 bytes of data */

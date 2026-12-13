@@ -50,6 +50,12 @@ for bin in ${EXTRA_IFS_BINS:-}; do
   [ -f "$bin" ] || { echo "EXTRA_IFS_BINS: $bin not found" >&2; exit 1; }
   echo "[perms=0755] $(basename "$bin")=$bin" >> "$vm/local/snippets/ifs_files.custom.tests"
 done
+# The second driver (examples/edu): a resource manager for the edu device, on the same device-neutral library as the server
+qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 \
+    -o "$vm/bin/edu-drv" "$here/../../examples/edu/edu_drv.c" "$here"/../../confine/qnx/corral_{pci,irq,dma,log,window}.c -lpci -lslog2 -lsmmu
+echo "[perms=0755] edu-drv=$vm/bin/edu-drv" >> "$vm/local/snippets/ifs_files.custom.tests"
+echo "[perms=0644] edu.manifest=$here/../../examples/edu/edu.manifest" >> "$vm/local/snippets/ifs_files.custom.tests"
+echo "[perms=0755] o4_edu.sh=$here/../../tests/target/o4_edu.sh" >> "$vm/local/snippets/ifs_files.custom.tests"
 # The qcel-confine launcher (manifest, plan and facts parsers are shared with the host build)
 repo="$here/../.."
 qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 \
@@ -94,7 +100,7 @@ echo "[perms=0755] qcel-casefile=$vm/bin/qcel-casefile" >> "$vm/local/snippets/i
 # The qcel-modes daemon and its on-target check script
 modes_src=("$repo/modes/qnx/daemon.c" "$repo/modes/qnx/knobs.c" "$repo/modes/qnx/server_if.c" "$repo/modes/ctl.c"
            "$repo/modes/modefile.c" "$repo/modes/serial.c" "$repo/modes/profset.c" "$repo/modes/crypto/verify.c"
-           "$repo/core/signed_profiles.c" "$repo/server/src/log.c")
+           "$repo/core/signed_profiles.c" "$repo/server/src/log.c" "$repo/confine/qnx/corral_log.c")
 # the test build (stand-in server, manual ticks, made-up readings) and the production build
 qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -DQCEL_TEST_HOOKS \
     -o "$vm/bin/qcel-modes" "${modes_src[@]}" -lslog2 -lsecpol -lcrypto

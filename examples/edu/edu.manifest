@@ -1,0 +1,13 @@
+# The manifest of the edu driver (examples/edu/edu_drv.c): a PCI device that is not an accelerator, so there is no [accel] section.
+# qcel-confine derives from it what the driver is granted: BAR0, the one MSI vector, its path, and an IOMMU window.
+[device]
+pci = "1234:11e8"
+bars = [0]
+irq = "msi:0-0"
+path = "/dev/edu0"
+[dma]
+pool = "/memory/below4G"
+window = "4K"
+confine = "open-contexts"
+[security]
+secpol_type = "edu_drv_t"

@@ -1,11 +1,11 @@
-#include "hw.h"
+#include "corral.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/slog2.h>
 
-int qcel_dma_alloc(const char *pool, size_t len, unsigned mask_bits, struct qcel_dmabuf *out)
+int corral_dma_alloc(const char *pool, size_t len, unsigned mask_bits, struct corral_dmabuf *out)
 {
     off64_t off;
     size_t contig = 0;
@@ -20,14 +20,14 @@ int qcel_dma_alloc(const char *pool, size_t len, unsigned mask_bits, struct qcel
         close(fd);
     }
     if (p == MAP_FAILED) { /* no such pool: contiguous anonymous memory */
-        if (pool) qcel_log(SLOG2_WARNING, "dma: typed memory '%s' unavailable, using anonymous contiguous memory", pool);
+        if (pool) corral_log(SLOG2_WARNING, "dma: typed memory '%s' unavailable, using anonymous contiguous memory", pool);
         p = mmap(NULL, len, PROT_READ | PROT_WRITE | PROT_NOCACHE, MAP_PHYS | MAP_ANON | MAP_PRIVATE, NOFD, 0);
         if (p == MAP_FAILED) return -errno;
     }
     if (posix_mem_offset64(p, len, &off, &contig, NULL) != 0 || contig < len) { munmap(p, len); return -EIO; }
     if (mask_bits < 64 && (uint64_t)off + len > ((uint64_t)1 << mask_bits)) { /* the device cannot address it */
         munmap(p, len);
-        qcel_log(SLOG2_ERROR, "dma: memory at %#llx is beyond the device's %u-bit reach", (unsigned long long)off, mask_bits);
+        corral_log(SLOG2_ERROR, "dma: memory at %#llx is beyond the device's %u-bit reach", (unsigned long long)off, mask_bits);
         return -ERANGE;
     }
     memset(p, 0, len);
