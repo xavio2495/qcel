@@ -19,7 +19,34 @@ lib/libslog2parse.so.1
 lib/libgcc_s.so.1
 bin/pidin
 bin/slog2info
+# The PCI server, its libraries and the modules it loads (the hardware module is ours, added by the PCI probe)
+sbin/pci-server
+usr/sbin/pci-tool
+usr/sbin/rsrcdb_query
+usr/bin/use
+lib/libpci.so.3.0
+lib/libpci_hw_common.so.3.0
+lib/dll/pci/pci_server-buscfg-generic.so.3.0
+lib/dll/pci/pci_slog2.so
+lib/dll/pci/pci_strings.so
+lib/dll/pci/pci_bkwd_compat.so.3.0
+lib/dll/pci/pci_cap-0x01.so.3.0
+lib/dll/pci/pci_cap-0x05.so.3.0
+lib/dll/pci/pci_cap-0x10.so.3.0
 IFS
+# Our hardware module and its configuration (the QEMU virt memory map: ECAM, and the PCI windows are given by the probe's variables)
+repo="$here/../.."
+qcc -Vgcc_ntoaarch64le -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -shared -fPIC \
+    -o "$vm/pci_hw-qcel_ecam.so" "$repo/pci-hw/pci_hw-qcel_ecam.c" -lpci_hw_common -lpci || { echo "O3 module-build: FAIL"; exit 2; }
+cat > "$vm/virt.cfg" <<'CFG'
+[interrupts]
+[ecam]
+0x4010000000;0x10000000
+CFG
+cat >> "$vm/local/snippets/ifs_files.custom" <<EOF
+[perms=0755] pci_hw-qcel_ecam.so=$vm/pci_hw-qcel_ecam.so
+[perms=0644] virt.cfg=$vm/virt.cfg
+EOF
 (cd "$vm" && mkqnximage --type=qemu --arch=aarch64le --noprompt --force --clean) > "$vm.build.log" 2>&1 || { echo "O3 image-build: FAIL"; grep -iE 'error|not available|fail' "$vm.build.log" | head -5; exit 2; }
 grep -q smmuman "$vm/output/build/ifs.build" || { echo "O3 image-build: FAIL (smmuman not in the IFS)"; exit 2; }
 echo "O3 image-build: PASS ($vm/output/ifs.bin)"
