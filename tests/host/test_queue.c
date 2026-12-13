@@ -1,6 +1,7 @@
 #include "../../core/queue.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define N 64
 typedef struct { qcel_qnode n; int in_ref; uint8_t prio; unsigned seq; } job;
@@ -24,8 +25,59 @@ static job *ref_pop(job *j, int remove)
     return best;
 }
 
+/* The dispatch order across bands: a contract holder's job first, priority and arrival order inside a band, and with no contracts
+   (one band) the same order the queue itself gives. Checked against the queue on random jobs. */
+static void bands(void)
+{
+    enum { M = 40 };
+    struct { unsigned band; uint8_t prio; uint64_t id; qcel_qnode n; } b[M];
+    unsigned round, i, k;
+    qcel_queue q;
+
+    CHECK(qcel_job_before(1, 0, 9, 0, 255, 1));                    /* a holder at priority 0 goes before a non-holder at 255 */
+    CHECK(!qcel_job_before(0, 255, 1, 1, 0, 9));
+    CHECK(qcel_job_before(1, 5, 9, 1, 4, 1) && !qcel_job_before(1, 4, 1, 1, 5, 9));   /* priority inside a band */
+    CHECK(qcel_job_before(0, 5, 1, 0, 5, 2) && !qcel_job_before(0, 5, 2, 0, 5, 1));   /* arrival order among equals */
+    CHECK(!qcel_job_before(1, 5, 1, 1, 5, 1));                     /* never before itself */
+    for (round = 0; round < 2000; round++) {
+        int one_band = round & 1;
+        unsigned order[M], n = 0;
+        qcel_queue_init(&q);
+        for (i = 0; i < M; i++) {
+            b[i].band = one_band ? 1 : (rnd() & 1);
+            b[i].prio = (rnd() & 1) ? (uint8_t)(rnd() % 4 * 85) : (uint8_t)rnd();
+            b[i].id = i + 1;
+            memset(&b[i].n, 0, sizeof b[i].n);
+            if (one_band) CHECK(qcel_queue_push(&q, &b[i].n, b[i].prio) == 0);
+        }
+        /* selection by qcel_job_before, repeatedly, as the dispatcher does */
+        for (k = 0; k < M; k++) {
+            int best = -1;
+            for (i = 0; i < M; i++) {
+                unsigned used = 0, u;
+                for (u = 0; u < n; u++) if (order[u] == i) used = 1;
+                if (used) continue;
+                if (best < 0 || qcel_job_before(b[i].band, b[i].prio, b[i].id, b[best].band, b[best].prio, b[best].id)) best = (int)i;
+            }
+            order[n++] = (unsigned)best;
+        }
+        for (k = 0; k + 1 < M; k++) {   /* the order is total and non-increasing in (band, prio) */
+            CHECK(b[order[k]].band >= b[order[k + 1]].band);
+            if (b[order[k]].band == b[order[k + 1]].band) {
+                CHECK(b[order[k]].prio >= b[order[k + 1]].prio);
+                if (b[order[k]].prio == b[order[k + 1]].prio) CHECK(b[order[k]].id < b[order[k + 1]].id);
+            }
+        }
+        if (one_band) for (k = 0; k < M; k++) {   /* one band: the queue pops the same job */
+            qcel_qnode *p = qcel_queue_pop(&q);
+            CHECK(p == &b[order[k]].n);
+        }
+    }
+}
+
 int main(void)
 {
+    bands();
     static job j[N];
     qcel_queue q;
     unsigned seq = 0, ref_count = 0, round, pops = 0, cancels = 0;

@@ -467,18 +467,27 @@ static void feed(struct qcel_server *s, struct qcel_jobrec *j)
     s->ctx[j->ctx_slot].running++;
 }
 
-/* The next job to feed: the highest-priority one whose batch window has passed (FIFO among equals). If none is
-   eligible yet, *wake_ns says when the earliest becomes so. */
+/* The next job to feed: the one that goes first by qcel_job_before among those whose batch window has passed. While any contract is
+   admitted, a job from a client without one goes after every job of a contract holder (the blocking term admission counted on
+   only covers the work of clients it knows about); with no contract in force the order is plain priority, FIFO among equals.
+   shortcut: a client without a contract runs only when no contract holder has an eligible job, so a holder that never pauses
+   starves it; upgrade to a share for the unbanded band if that matters. If none is eligible yet, *wake_ns says when the earliest becomes so. */
 static struct qcel_jobrec *pick(struct qcel_server *s, uint64_t now, uint64_t *wake_ns)
 {
     struct qcel_jobrec *best = NULL;
-    unsigned i;
+    unsigned i, best_band = 0;
+    uint8_t holds[QCEL_MAX_CTX] = { 0 };
+    int any = 0;
+    for (i = 0; i < QCEL_MAX_CONTRACTS; i++)
+        if (s->contracts[i].used && s->contracts[i].ctx_slot >= 0 && s->contracts[i].ctx_slot < QCEL_MAX_CTX) { holds[s->contracts[i].ctx_slot] = 1; any = 1; }
     *wake_ns = UINT64_MAX;
     for (i = 0; i < QCEL_MAX_JOBS; i++) {
         struct qcel_jobrec *j = &s->jobs[i];
+        unsigned band;
         if (j->state != J_QUEUED) continue;
         if (j->eligible_ns > now) { if (j->eligible_ns < *wake_ns) *wake_ns = j->eligible_ns; continue; }
-        if (!best || j->prio > best->prio || (j->prio == best->prio && j->id < best->id)) best = j;
+        band = any ? holds[j->ctx_slot] : 1;
+        if (!best || qcel_job_before(band, j->prio, j->id, best_band, best->prio, best->id)) { best = j; best_band = band; }
     }
     return best;
 }
