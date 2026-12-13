@@ -1,0 +1,14 @@
+# Git dependencies of the pinned TensorFlow tree's TFLite build: <CMake content name> <repository> <full commit>.
+# build-tflite.sh fetches exactly these commits (third_party/fetch-git-deps.sh), checks each checkout's HEAD against this file and
+# stops on any difference; TFLite's own CMake is told to use those checkouts and fetches nothing else from git.
+# Taken from the tree's own modules (tensorflow/lite/tools/cmake/modules); flatbuffers is a tag there (v25.9.23) and is recorded
+# here as the commit that tag resolved to. fft2d and neon2sse are archives with SHA-256 checks in the modules themselves.
+abseil-cpp https://github.com/abseil/abseil-cpp d38452e1ee03523a208362186fd42248ff2609f6
+cpuinfo https://github.com/pytorch/cpuinfo 8a9210069b5a37dd89ed118a783945502a30a4ae
+eigen https://gitlab.com/libeigen/eigen.git dcbaf2d608f306450f1e74949eb87e9a22a7ef4b
+farmhash https://github.com/google/farmhash 0d859a811870d10f53a594927d0d0b97573ad06d
+flatbuffers https://github.com/google/flatbuffers 187240970746d00bbd26b0f5873ed54d2477f9f3
+gemmlowp https://github.com/google/gemmlowp 16e8662c34917be0065110bfcd9cc27d30f52fdf
+ml_dtypes https://github.com/jax-ml/ml_dtypes 00d98cd92ade342fef589c0470379abb27baebe9
+protobuf https://github.com/protocolbuffers/protobuf 90b73ac3f0b10320315c2ca0d03a5a9b095d2f66
+ruy https://github.com/google/ruy 3286a34cc8de6149ac6844107dfdffac91531e72

@@ -28,9 +28,20 @@ case "$what" in
     top=ggml-1.2.0
     inc=$dest/$name/include/ggml.h
     ;;
-  *) echo "usage: fetch.sh asio|ggml" >&2; exit 2;;
+  tflite)
+    # TensorFlow 2.21.0 (Apache-2.0). Its CMake build would fetch its own dependencies at configure time (by git commit, one by tag); this pin
+    # covers the TensorFlow tree only (trust-on-first-use, as for ggml). Its git dependencies are locked by commit in
+    # third_party/tflite-deps.lock and verified by fetch-git-deps.sh. On QNX cpuinfo is stubbed (no CPU feature detection), so TFLite
+    # runs only baseline kernels there: read nothing from it as an optimized-kernel result.
+    name=tensorflow-2.21.0
+    url=https://github.com/tensorflow/tensorflow/archive/refs/tags/v2.21.0.tar.gz
+    sha=ef3568bb4865d6c1b2564fb5689c19b6b9a5311572cd1f2ff9198636a8520921
+    top=tensorflow-2.21.0
+    inc=$dest/$name/tensorflow/lite/CMakeLists.txt
+    ;;
+  *) echo "usage: fetch.sh asio|ggml|tflite" >&2; exit 2;;
 esac
-out=$inc; [ "$what" = ggml ] && out=$dest/$name
+out=$inc; [ "$what" = ggml -o "$what" = tflite ] && out=$dest/$name
 if [ -e "$inc/asio.hpp" -o -e "$inc" ] && [ -f "$dest/$name/.verified" ]; then echo "$out"; exit 0; fi
 mkdir -p "$dest"
 tmp=$(mktemp -d "$dest/.fetch.XXXXXX"); trap 'rm -rf "$tmp"' EXIT

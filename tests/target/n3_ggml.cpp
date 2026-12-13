@@ -5,7 +5,8 @@
 #include <cstring>
 
 #include "../../lib/include/qcel/qcel.h"
-#include "../../lib/ggml/qcel_ggml_qnx.h"
+#include "../../lib/qcel_gemm_qnx.h"
+#include "../../lib/ggml/qcel_ggml.h"
 #include "../ggml_toy.hpp"
 
 int main()
@@ -13,7 +14,7 @@ int main()
     int fd;
     qcel_stats_t before, after;
     qcel_ggml_dev dev;
-    if (qcel_open("/dev/qcel/0", &fd) || qcel_stats(fd, &before) || qcel_ggml_qnx_open(fd, &dev)) { std::printf("N3 setup: FAIL\n"); return 2; }
+    if (qcel_open("/dev/qcel/0", &fd) || qcel_stats(fd, &before) || qcel_gemm_qnx_open(fd, &dev)) { std::printf("N3 setup: FAIL\n"); return 2; }
     ggml_backend_t cpu = ggml_backend_cpu_init();
     ggml_backend_t qb = qcel_ggml_backend_init(&dev);
     if (!cpu || !qb) { std::printf("N3 setup: FAIL backends\n"); return 2; }
