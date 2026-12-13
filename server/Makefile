@@ -8,9 +8,17 @@ SRC = src/main.c src/log.c src/pci.c src/irq.c src/dma.c src/resmgr.c src/jobs.c
 
 BUILD ?= build
 
+# DEVELOPMENT ONLY: `make RPC_DEV=1` builds the rpc-accel plug-in (jobs run on a host process over an authenticated link). The
+# production and packaging builds never set it, and their binaries contain none of this code.
+ifdef RPC_DEV
+SRC += src/plugin_rpc.c $(ROOT)/rpcdev/link.c $(ROOT)/rpcdev/client.c $(ROOT)/core/rpc_proto.c
+CFLAGS += -DQCEL_RPC_DEV
+LIBS = -lcrypto -lsocket
+endif
+
 $(BUILD)/qcel-server: $(SRC) $(wildcard src/*.h $(ROOT)/core/*.h $(ROOT)/lib/include/qcel/*.h)
 	@mkdir -p $(BUILD)
-	$(QCC) $(CFLAGS) -o $@ $(SRC) -lpci -lslog2 -lsecpol -lsmmu
+	$(QCC) $(CFLAGS) -o $@ $(SRC) -lpci -lslog2 -lsecpol -lsmmu $(LIBS)
 
 clean:
 	rm -rf build

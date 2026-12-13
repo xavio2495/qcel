@@ -37,14 +37,17 @@ int rpc_client_submit(rpc_client *c, const qcel_rpc_job *j, const uint8_t *in, c
     return 0;
 }
 
-int rpc_client_recv(rpc_client *c, int timeout_ms, uint32_t *job_id, uint16_t *status, const uint8_t **data, uint32_t *len)
+int rpc_client_recv_frame(rpc_client *c, int timeout_ms, const uint8_t **p, uint32_t *n)
 {
-    const uint8_t *p;
-    uint32_t n, id, ol;
+    int rc = rpc_link_recv(&c->link, QCEL_RPC_RESULT, QCEL_RPC_RES_META + QCEL_RPC_MAX_TENSOR, p, n, timeout_ms);
+    return rc == -EBADMSG ? -EPROTO : rc;
+}
+
+int rpc_client_match(rpc_client *c, const uint8_t *p, uint32_t n, uint32_t *job_id, uint16_t *status, const uint8_t **data, uint32_t *len)
+{
+    uint32_t id, ol;
     uint16_t st;
     unsigned i;
-    int rc = rpc_link_recv(&c->link, QCEL_RPC_RESULT, QCEL_RPC_RES_META + QCEL_RPC_MAX_TENSOR, &p, &n, timeout_ms);
-    if (rc) return rc == -EBADMSG ? -EPROTO : rc;
     if (qcel_rpc_result_parse(p, n, &id, &st, &ol, data) != 0) return -EPROTO;
     for (i = 0; i < QCEL_RPC_MAX_INFLIGHT; i++)
         if (c->fl[i].used && c->fl[i].job_id == id) break;
@@ -53,4 +56,12 @@ int rpc_client_recv(rpc_client *c, int timeout_ms, uint32_t *job_id, uint16_t *s
     c->fl[i].used = 0; c->n--;
     *job_id = id; *status = st; *len = ol;
     return 0;
+}
+
+int rpc_client_recv(rpc_client *c, int timeout_ms, uint32_t *job_id, uint16_t *status, const uint8_t **data, uint32_t *len)
+{
+    const uint8_t *p;
+    uint32_t n;
+    int rc = rpc_client_recv_frame(c, timeout_ms, &p, &n);
+    return rc ? rc : rpc_client_match(c, p, n, job_id, status, data, len);
 }

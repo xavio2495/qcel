@@ -53,14 +53,13 @@ static void conv_matches_gemm(void)
     for (it = 0; it < 3000; it++) {
         uint32_t H = 1 + rnd() % 9, W = 1 + rnd() % 9, Ci = 1 + rnd() % 4, Co = 1 + rnd() % 4, k = 1 + rnd() % 3, s = 1 + rnd() % 3;
         qcel_job c;
-        int8_t *in, *wt, *out, *col, *wm, *ref;
+        static int8_t in[1024], wt[1024], out[1024], col[4096], wm[1024], ref[1024];   /* shapes here stay far below these */
         uint32_t ho, wo, K, r, oy, ox, ky, kx, ci, co;
         if (k > H || k > W) continue;
         ho = (H - k) / s + 1; wo = (W - k) / s + 1; K = k * k * Ci;
         c = job(QCEL_OP_CONV, H, W, Ci, Co, k, s, H * W * Ci, K * Co, ho * wo * Co);
         CHECK(qcel_ref_check(&c, NULL) == 0);
-        in = malloc(c.in_len); wt = malloc(c.wt_len); out = malloc(c.out_len); ref = malloc(c.out_len);
-        col = malloc((size_t)ho * wo * K); wm = malloc((size_t)K * Co);
+        CHECK(c.in_len <= sizeof in && c.wt_len <= sizeof wt && c.out_len <= sizeof out && (size_t)ho * wo * K <= sizeof col);
         for (r = 0; r < c.in_len; r++) in[r] = (int8_t)rnd();
         for (r = 0; r < c.wt_len; r++) wt[r] = (int8_t)rnd();
         for (oy = 0; oy < ho; oy++) for (ox = 0; ox < wo; ox++) for (ky = 0; ky < k; ky++) for (kx = 0; kx < k; kx++) for (ci = 0; ci < Ci; ci++)
@@ -71,7 +70,6 @@ static void conv_matches_gemm(void)
             CHECK(qcel_ref_run(&g, col, wm, ref) == 0);
         }
         CHECK(qcel_ref_run(&c, in, wt, out) == 0 && memcmp(out, ref, c.out_len) == 0);
-        free(in); free(wt); free(out); free(ref); free(col); free(wm);
     }
 }
 

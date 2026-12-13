@@ -39,6 +39,11 @@ echo "[perms=0755] qcel-server=$vm/server/qcel-server" >> "$vm/local/snippets/if
 # The production build, without the test-only devctl: the hostile-input client runs against this one
 make -s -C "$here/../../server" BUILD="$vm/server-prod"
 echo "[perms=0755] qcel-server-prod=$vm/server-prod/qcel-server" >> "$vm/local/snippets/ifs_files.custom.tests"
+# DEVELOPMENT ONLY, only when asked for: the server with the rpc-accel plug-in, under its own name
+if [ -n "${QCEL_RPC_DEV:-}" ]; then
+  make -s -C "$here/../../server" BUILD="$vm/server-rpc" RPC_DEV=1
+  echo "[perms=0755] qcel-server-rpc=$vm/server-rpc/qcel-server" >> "$vm/local/snippets/ifs_files.custom.tests"
+fi
 echo "[perms=0644] qcel.slm.xml=$here/qcel.slm.xml" >> "$vm/local/snippets/ifs_files.custom.tests"
 # Binaries built elsewhere (e.g. tests from another repo) can be added: EXTRA_IFS_BINS="/abs/a /abs/b"
 for bin in ${EXTRA_IFS_BINS:-}; do
@@ -78,7 +83,11 @@ echo "[perms=0755] qcel-modes-prod=$vm/bin/qcel-modes-prod" >> "$vm/local/snippe
 echo "[perms=0755] libcrypto.so.3=$QNX_TARGET/x86_64/usr/lib/libcrypto.so.3" >> "$vm/local/snippets/ifs_files.custom.tests"
 # Optional data files for a test (signed sets, keys): EXTRA_IFS_DATA=/abs/dir installs each file under /proc/boot, mode 0644
 if [ -n "${EXTRA_IFS_DATA:-}" ]; then
-  for f in "$EXTRA_IFS_DATA"/*; do [ -f "$f" ] && echo "[perms=0644] $(basename "$f")=$f" >> "$vm/local/snippets/ifs_files.custom.tests"; done
+  for f in "$EXTRA_IFS_DATA"/*; do
+    [ -f "$f" ] || continue
+    case "$f" in *.key) pm=0600;; *) pm=0644;; esac     # key files must not be readable by others
+    echo "[perms=$pm] $(basename "$f")=$f" >> "$vm/local/snippets/ifs_files.custom.tests"
+  done
 fi
 echo "[perms=0755] qcel-modes=$vm/bin/qcel-modes" >> "$vm/local/snippets/ifs_files.custom.tests"
 echo "[perms=0755] g_modes.sh=$repo/tests/target/g_modes.sh" >> "$vm/local/snippets/ifs_files.custom.tests"

@@ -28,4 +28,9 @@ int rpc_client_submit(rpc_client *c, const qcel_rpc_job *j, const uint8_t *in, c
    the next call). -EAGAIN: nothing arrived. -EPROTO or another negative errno: the link is no longer to be trusted. */
 int rpc_client_recv(rpc_client *c, int timeout_ms, uint32_t *job_id, uint16_t *status, const uint8_t **data, uint32_t *len);
 
+/* The two halves of rpc_client_recv, for a caller that receives on one thread and keeps the in-flight table under its own lock:
+   recv_frame touches only the link's receive side; match (and submit) touch the table, so the caller serialises those two. */
+int rpc_client_recv_frame(rpc_client *c, int timeout_ms, const uint8_t **p, uint32_t *n);
+int rpc_client_match(rpc_client *c, const uint8_t *p, uint32_t n, uint32_t *job_id, uint16_t *status, const uint8_t **data, uint32_t *len);
+
 #endif

@@ -1,7 +1,7 @@
 #include "refops.h"
 #include "../lib/include/qcel/qcel.h"
 
-static int mul(uint64_t a, uint64_t b, uint64_t *o)
+static int mul_ovf(uint64_t a, uint64_t b, uint64_t *o)
 {
     if (a && b > UINT64_MAX / a) return 1;
     *o = a * b;
@@ -12,7 +12,7 @@ static int mul(uint64_t a, uint64_t b, uint64_t *o)
 static int len3_is(uint64_t a, uint64_t b, uint64_t c, uint32_t want)
 {
     uint64_t t;
-    if (mul(a, b, &t) || mul(t, c, &t)) return 0;
+    if (mul_ovf(a, b, &t) || mul_ovf(t, c, &t)) return 0;
     return t == want;
 }
 
