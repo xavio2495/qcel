@@ -1,6 +1,6 @@
 CC = gcc
 # The signed-profile loader is tested against real Ed25519 when OpenSSL is installed.
-OSSL_TEST := $(if $(shell pkg-config --exists openssl && echo y),ossl-test)
+OSSL_TEST := $(if $(shell pkg-config --exists openssl && echo y),ossl-test ossl-rpc-test)
 OSSL_SRC = tests/host/ossl_profset.c $(CORE) modes/crypto/verify.c
 OSSL_FLAGS = -D_POSIX_C_SOURCE=200809L $(shell pkg-config --cflags --libs openssl 2>/dev/null)
 CFLAGS = -std=c99 -Wall -Wextra -Werror -O2
@@ -58,8 +58,22 @@ build/ossl_profset: $(OSSL_SRC) $(wildcard core/*.h modes/*.h)
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(OSSL_FLAGS) -o $@ tests/host/ossl_profset.c $(CORE) modes/crypto/verify.c $(OSSL_FLAGS)
 
+# The rpc-accel development link: the host process and the plug-in's client logic, tested against each other and against hostile peers
+RPC_LINK = rpcdev/link.c rpcdev/client.c
+build/qcel-rpcd: rpcdev/qcel-rpcd.c $(RPC_LINK) $(CORE) $(wildcard core/*.h rpcdev/*.h)
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(OSSL_FLAGS) -o $@ rpcdev/qcel-rpcd.c rpcdev/link.c $(CORE) $(OSSL_FLAGS)
+
+build/ossl_rpc: tests/host/ossl_rpc.c $(RPC_LINK) $(CORE) $(wildcard core/*.h rpcdev/*.h)
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(OSSL_FLAGS) -o $@ tests/host/ossl_rpc.c $(RPC_LINK) $(CORE) $(OSSL_FLAGS)
+
+ossl-rpc-test: build/ossl_rpc build/qcel-rpcd
+	@build/ossl_rpc build/qcel-rpcd
+
 sanitize:
 	@mkdir -p build
+	@[ -z "$(OSSL_TEST)" ] || { $(CC) $(CFLAGS) $(OSSL_FLAGS) -g -fsanitize=address,undefined -fno-sanitize-recover=all -o build/san_qcel-rpcd rpcdev/qcel-rpcd.c rpcdev/link.c $(CORE) $(OSSL_FLAGS) && $(CC) $(CFLAGS) $(OSSL_FLAGS) -g -fsanitize=address,undefined -fno-sanitize-recover=all -o build/san_ossl_rpc tests/host/ossl_rpc.c $(RPC_LINK) $(CORE) $(OSSL_FLAGS) && build/san_ossl_rpc build/san_qcel-rpcd >/dev/null || exit 1; }
 	@[ -z "$(OSSL_TEST)" ] || { $(CC) $(CFLAGS) $(OSSL_FLAGS) -g -fsanitize=address,undefined -fno-sanitize-recover=all -o build/san_ossl_profset tests/host/ossl_profset.c $(CORE) modes/crypto/verify.c $(OSSL_FLAGS) && build/san_ossl_profset >/dev/null || exit 1; }
 	@for t in $(wildcard tests/host/test_*.c); do \
 	  $(CC) $(CFLAGS) -g -fsanitize=address,undefined -fno-sanitize-recover=all -o build/san_$$(basename $$t .c) $$t $(CORE) && build/san_$$(basename $$t .c) || exit 1; done
@@ -83,9 +97,9 @@ fuzz-run-%: tests/fuzz/fuzz_%.c $(CORE)
 	@echo "$*: $$(grep 'cov:' build/fuzz_$*.log | tail -1)"
 
 cppcheck:
-	cppcheck --error-exitcode=1 --enable=warning,portability --std=c99 core confine modes server/src/devcore.c server/src/plugin_null.c tests/host
+	cppcheck --error-exitcode=1 --enable=warning,portability --std=c99 core confine modes rpcdev server/src/devcore.c server/src/plugin_null.c tests/host
 
 clean:
 	rm -rf build
 
-.PHONY: ossl-test cli-test fuzz-long fuzz-smoke sanitize test cppcheck clean
+.PHONY: ossl-test ossl-rpc-test cli-test fuzz-long fuzz-smoke sanitize test cppcheck clean
