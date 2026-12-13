@@ -41,6 +41,14 @@ public:
         return true;
     }
     void stop() { { std::lock_guard<std::mutex> l(mu_); stop_ = true; } cv_.notify_all(); }
+    // While held, submitted jobs stay queued: a test can pin the state it checks instead of racing the device thread.
+    void hold(bool h) { { std::lock_guard<std::mutex> l(mu_); hold_ = h; } cv_.notify_all(); }
+    // Returns once the job has completed on the device (not yet reaped).
+    void wait_done(std::uint64_t id)
+    {
+        std::unique_lock<std::mutex> l(mu_);
+        cv_.wait(l, [&] { auto it = state_.find(id); return it != state_.end() && it->second == 3; });
+    }
     int poll(std::uint64_t id, std::uint32_t* st)
     {
         std::lock_guard<std::mutex> l(mu_);
@@ -64,7 +72,7 @@ private:
         std::mt19937 rng(7);
         std::unique_lock<std::mutex> l(mu_);
         while (!quit_) {
-            if (queue_.empty()) { cv_.wait(l, [this] { return quit_ || !queue_.empty(); }); continue; }
+            if (queue_.empty() || hold_) { cv_.wait(l, [this] { return quit_ || (!queue_.empty() && !hold_); }); continue; }
             std::size_t k = rng() % queue_.size();
             std::uint64_t id = queue_[k];
             queue_.erase(queue_.begin() + (std::ptrdiff_t)k);
@@ -83,7 +91,7 @@ private:
     std::map<std::uint64_t, std::uint32_t> state_;
     std::uint64_t next_ = 0, reaped_ = 0;
     unsigned events_ = 0;
-    bool stop_ = false, quit_ = false;
+    bool stop_ = false, quit_ = false, hold_ = false;
     std::thread worker_;
 };
 
@@ -125,7 +133,7 @@ int main()
         sim_backend dev(false);
         qcel_asio::completion_service<sim_backend> svc(io, dev);
         std::uint64_t a = dev.submit();
-        std::this_thread::sleep_for(std::chrono::milliseconds(20)); // by now it has completed
+        dev.wait_done(a); // completed on the device before the wait is registered
         auto fa = svc.async_wait(a, asio::use_future);
         auto fu = svc.async_wait(999999, asio::use_future);
         std::thread runner([&] { io.run(); });
@@ -133,12 +141,15 @@ int main()
         bool refused = false;
         try { fu.get(); } catch (const std::system_error& e) { refused = e.code() == std::errc::invalid_argument; }
         CHECK(refused);
+        dev.hold(true); // b cannot complete until the test says so, so the second wait always meets a pending first one
         std::uint64_t b = dev.submit(); // a second wait on the same job is refused
         auto f1 = svc.async_wait(b, asio::use_future);
         auto f2 = svc.async_wait(b, asio::use_future);
         bool busy = false;
         try { f2.get(); } catch (const std::system_error& e) { busy = e.code() == std::errc::device_or_resource_busy; }
-        CHECK(busy && f1.get().cycles == b * 7);
+        CHECK(busy);
+        dev.hold(false);
+        CHECK(f1.get().cycles == b * 7);
         runner.join();
     }
     { // pending work at destruction completes with operation_canceled, not silently
