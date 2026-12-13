@@ -191,7 +191,7 @@ static void dwell_rate(void)
     /* a machine state held back by the dwell time goes ahead on a later tick, with no new input */
     qcel_ctl_power(&ctl, 0, 100);
     CHECK(qcel_ctl_machine(&ctl, "carrying", 101) == 0);
-    CHECK(!strcmp(cur(), "deadline-first") || ctl.n_switch > 0);
+    CHECK(strcmp(cur(), "deadline-first") != 0);                               /* held back: nothing switched yet */
     {
         unsigned seq0 = (unsigned)ctl.seq;
         qcel_ctl_tick(&ctl, 102); qcel_ctl_tick(&ctl, 110);
@@ -409,7 +409,7 @@ static void hostile(void)
         qcel_cfg_of(&want, &mf.mode[ctl.cur]);
         CHECK(ctl.cfg.clk_div == want.clk_div && ctl.cfg.queue_depth == want.queue_depth &&
               ctl.cfg.max_job_cycles == want.max_job_cycles && ctl.cfg.batch_window == want.batch_window);   /* believed config == mode */
-        CHECK(fk.n_applied == 0 || fk.n_applied <= 64);
+        CHECK(fk.n_applied <= 64);
         if (fk.n_applied >= 60) { fk.n_applied = 0; }
         for (i = 0; i < 1; i++) { char s[256]; CHECK(qcel_ctl_status(&ctl, s, sizeof s) > 0); }
     }
