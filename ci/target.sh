@@ -33,6 +33,7 @@ checks=(
   "m2-selftest-10000|/proc/boot/qcel-server --selftest 10000 | grep -q '^SELFTEST PASS'"
   "m2-devctl|/proc/boot/qcel-server & w; /proc/boot/m2_devctl; rc=\$?; slay -f qcel-server; exit \$rc"
   "m3-example-client|/proc/boot/qcel-server & w; /proc/boot/m3_example; rc=\$?; slay -f qcel-server; exit \$rc"
+  "s2-blocked-waiter-answered-by-cancel-and-by-timeout|/proc/boot/qcel-server & w; /proc/boot/s2_waiter | tee /tmp/s2.out | grep -q '^S2 result: PASS'; rc=\$?; cat /tmp/s2.out; slay -f qcel-server; exit \$rc"
   "m3-negative-and-lifecycle|/proc/boot/qcel-server & w; /proc/boot/m3_misc; rc=\$?; slay -f qcel-server; exit \$rc"
   "d2-no-lost-interrupt-10000-single|/proc/boot/qcel-server & w; /proc/boot/m3_load 10000 10 1 wait single; rc=\$?; slay -f qcel-server; exit \$rc"
   "m3-two-clients-10000-each|/proc/boot/qcel-server & w; /proc/boot/m3_load 10000 10 8 wait one & p=\$!; /proc/boot/m3_load 10000 10 8 wait two; r1=\$?; wait \$p; r2=\$?; slay -f qcel-server; exit \$((r1|r2))"

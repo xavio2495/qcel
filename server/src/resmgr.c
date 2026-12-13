@@ -65,6 +65,18 @@ static void ocb_free(iofunc_ocb_t *ocb)
     free(o);
 }
 
+/* A client blocked in WAIT was signalled or its TimerTimeout fired. The default would leave the server holding a rcvid that no longer
+   waits: clear it, and answer the blocked call so it returns at once. */
+static int do_unblock(resmgr_context_t *ctp, io_pulse_t *msg, RESMGR_OCB_T *ocb)
+{
+    (void)msg;
+    (void)qcel_job_unblock(srv, ((qcel_ocb *)ocb)->slot, ctp->rcvid);   /* a WAIT: forget the waiter */
+    /* Whatever the client is blocked in, it is answered at once: nothing else would, and a client blocked in a slow call (an IMPORT in
+       progress, say) must stay killable. (iofunc_unblock_default answers nothing here and leaves the client blocked.) A pulse for a client
+       that has meanwhile been answered finds no rcvid to reply to and does nothing. */
+    return _RESMGR_ERRNO(EINTR);
+}
+
 /* Largest payload any command can carry, for the local copy. */
 union payload {
     qcel_config_t config; qcel_admit_t admit; qcel_contract_t contract; qcel_shed_t shed; qcel_atrisk_t atrisk;
@@ -266,6 +278,7 @@ int qcel_resmgr_run(struct qcel_server *s, const char *path)
     ra.msg_max_size = MSG_MAX;
     iofunc_func_init(_RESMGR_CONNECT_NFUNCS, &cf, _RESMGR_IO_NFUNCS, &io);
     io.devctl = do_devctl;
+    io.unblock = do_unblock;
     iofunc_attr_init(&attr, S_IFCHR | s->mf.mode, NULL, NULL);
     attr.uid = 0;
     attr.gid = s->mf.gid;

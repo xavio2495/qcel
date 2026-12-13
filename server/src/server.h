@@ -141,6 +141,7 @@ int qcel_job_submit(struct qcel_server *s, int slot, int prio, const qcel_submit
 int qcel_job_wait(struct qcel_server *s, int slot, rcvid_t rcvid, uint64_t job_id, qcel_wait_t *out);
 int qcel_job_poll(struct qcel_server *s, int slot, uint64_t job_id, uint32_t *state);
 int qcel_job_cancel(struct qcel_server *s, int slot, uint64_t job_id);
+int qcel_job_unblock(struct qcel_server *s, int slot, rcvid_t rcvid);   /* takes the lock */
 int qcel_ctx_set_event(struct qcel_server *s, int slot, rcvid_t rcvid, const struct sigevent *ev);
 void qcel_complete_job(struct qcel_server *s, struct qcel_jobrec *j, const struct qcel_cqe *cqe, uint64_t now);
 /* Interrupt-thread entry: drains and completes jobs. */

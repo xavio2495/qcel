@@ -74,6 +74,14 @@ static void ctx_try_reap(struct qcel_server *s, int slot)
     memset(c, 0, sizeof *c);
 }
 
+/* A thread blocked in WAIT on this job is answered with an error before the job goes away: nobody else would ever reply to it. Lock held. */
+static void waiter_error(struct qcel_jobrec *j, int err)
+{
+    if (!j->has_waiter) return;
+    j->has_waiter = 0;
+    (void)MsgError(j->waiter, err);
+}
+
 static void job_free(struct qcel_server *s, struct qcel_jobrec *j)
 {
     struct qcel_ctxrec *c = ctx_of(s, j->ctx_slot);
@@ -106,7 +114,7 @@ void qcel_ctx_close(struct qcel_server *s, int slot)
         for (i = 0; i < QCEL_MAX_JOBS; i++) {
             struct qcel_jobrec *j = &s->jobs[i];
             if (j->state == J_FREE || j->ctx_slot != slot) continue;
-            j->has_waiter = 0;
+            waiter_error(j, EBADF);   /* the descriptor the waiter is blocked on is being closed */
             if (j->state == J_QUEUED) {
                 (void)qcel_queue_cancel(&s->queue, &j->node);
                 job_unref(s, j);
@@ -375,6 +383,7 @@ int qcel_job_cancel(struct qcel_server *s, int slot, uint64_t job_id)
     if (!j || j->state == J_DONE) rc = ENOENT;
     else if (j->state == J_RUNNING) rc = EBUSY; /* on the device: not preemptible */
     else {
+        waiter_error(j, ECANCELED);
         (void)qcel_queue_cancel(&s->queue, &j->node);
         job_unref(s, j);
         job_free(s, j);
@@ -382,6 +391,21 @@ int qcel_job_cancel(struct qcel_server *s, int slot, uint64_t job_id)
     }
     pthread_mutex_unlock(&s->lock);
     return rc;
+}
+
+/* The client blocked in WAIT with this rcvid was signalled or timed out: forget it, so the job can be waited on again and the server
+   never replies to a rcvid that is gone. Returns 1 if it was a waiter here. */
+int qcel_job_unblock(struct qcel_server *s, int slot, rcvid_t rcvid)
+{
+    unsigned i;
+    int found = 0;
+    pthread_mutex_lock(&s->lock);
+    for (i = 0; i < QCEL_MAX_JOBS; i++) {
+        struct qcel_jobrec *j = &s->jobs[i];
+        if (j->state != J_FREE && j->ctx_slot == slot && j->has_waiter && j->waiter == rcvid) { j->has_waiter = 0; found = 1; break; }
+    }
+    pthread_mutex_unlock(&s->lock);
+    return found;
 }
 
 int qcel_ctx_set_event(struct qcel_server *s, int slot, rcvid_t rcvid, const struct sigevent *ev)
