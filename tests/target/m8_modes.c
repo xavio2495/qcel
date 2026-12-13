@@ -274,6 +274,27 @@ int main(int argc, char **argv)
         close(fd3);
     }
 
+    /* a forced change that breaks a held contract is applied, logged, and raised as at-risk (once) */
+    {
+        qcel_contract_t hold;
+        qcel_cfg wide;
+        unsigned n;
+        uint32_t r1;
+        int chid2;
+        memset(&hold, 0, sizeof hold); strcpy(hold.name, "forced-holder"); hold.period_ns = hold.deadline_ns = 10000000ull; hold.wcet_cycles = 2000;
+        report("forced-holder-contract", qcel_contract(fd, &hold) == 0 && hold.result == 0, "");
+        if (pulse_setup(fd, QCEL_SUB_AT_RISK, &chid2, &r1) || r1 != 0) { printf("M8 setup: subscribe\n"); return 2; }
+        (void)drain_pulses(chid2, 100000000ull, 100000000ull);
+        wide = cur.cfg; wide.batch_window_ns = 300000000ull;
+        report("forced-change-applied", qcel_config_set(fd, &wide, &now) == 0 && now.cfg.batch_window_ns == wide.batch_window_ns, "");
+        n = drain_pulses(chid2, 2000000000ull, 200000000ull);
+        snprintf(msg, sizeof msg, "%u at-risk pulses", n);
+        report("forced-change-breaking-a-contract-raises-at-risk", n == 1, msg);
+        hold.flags = 1;
+        (void)qcel_contract(fd, &hold);
+        report("config-restored-after-forced", qcel_config_set(fd, &cur.cfg, &now) == 0, "");
+    }
+
     /* subscriptions: one pulse per event */
     {
         qcel_cfg c2;

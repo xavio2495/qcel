@@ -168,6 +168,9 @@ static int cfg_in_range(const struct qcel_server *s, const qcel_cfg *c)
            c->max_job_cycles >= 1 && c->max_job_cycles <= s->env.job_max && c->batch_window_ns <= 10000000000ull;
 }
 
+static unsigned gather(const struct qcel_server *s, qcel_contract_def *out);
+void qcel_at_risk_locked(struct qcel_server *s, const char *text);
+
 int qcel_cfg_request(struct qcel_server *s, const qcel_cfg *want, qcel_config_t *now)
 {
     struct timespec ts;
@@ -176,6 +179,18 @@ int qcel_cfg_request(struct qcel_server *s, const qcel_cfg *want, qcel_config_t 
     if (!cfg_in_range(s, want)) { rc = EINVAL; goto out; }
     if (s->has_pending) { rc = EBUSY; goto out; }
     if (!memcmp(want, &s->cfg, sizeof *want)) goto out; /* nothing to change */
+    {   /* a forced change (thermal, power) cannot be refused, but one that breaks a contract is never silent: it is logged and
+           raised as at-risk, and a contract registered while it waits is checked against it (qcel_contract_op) */
+        qcel_contract_def arr[QCEL_MAX_CONTRACTS];
+        qcel_admit_why w;
+        unsigned n = gather(s, arr);
+        if (qcel_admit_check(&s->env, arr, n, want, &w) != QCEL_OK) {
+            char t[100], m[160];
+            qcel_alog_text(w.text, t, sizeof t);
+            snprintf(m, sizeof m, "configuration applied without admission: %.80s", t);
+            qcel_at_risk_locked(s, m);
+        }
+    }
     s->pending_cfg = *want; s->has_pending = 1; s->cfg_rc = 0;
     pthread_cond_signal(&s->kick);
     clock_gettime(CLOCK_REALTIME, &ts);
@@ -287,7 +302,9 @@ int qcel_contract_op(struct qcel_server *s, int slot, int prio, qcel_contract_t 
         memcpy(nc->name, c->name, sizeof nc->name);
         nc->prio = (uint32_t)(prio < 0 ? 0 : prio);
         nc->period_ns = c->period_ns; nc->deadline_ns = c->deadline_ns; nc->wcet_cycles = c->wcet_cycles;
-        if (qcel_admit_check(&s->env, arr, n + 1, &s->cfg, &w) != QCEL_OK) {
+        /* the new contract must hold under the configuration in force and, while a change waits to apply, under that one too */
+        if (qcel_admit_check(&s->env, arr, n + 1, &s->cfg, &w) != QCEL_OK ||
+            (s->has_pending && qcel_admit_check(&s->env, arr, n + 1, &s->pending_cfg, &w) != QCEL_OK)) {
             char t[160];
             c->result = EBUSY; c->contract_id = 0;
             copy_why(c->why, sizeof c->why, &w);
@@ -351,15 +368,21 @@ void qcel_subs_drop_ctx(struct qcel_server *s, int slot)
     for (i = 0; i < QCEL_MAX_SUBS; i++) if (s->subs[i].used && s->subs[i].ctx_slot == slot) s->subs[i].used = 0;
 }
 
-int qcel_at_risk_raise(struct qcel_server *s, const char *text)
+/* Lock held. */
+void qcel_at_risk_locked(struct qcel_server *s, const char *text)
 {
-    pthread_mutex_lock(&s->lock);
     qcel_log(SLOG2_WARNING, "deadline at risk: %.95s", text);
     {   char t[100];
         qcel_alog_text(text, t, sizeof t);
         qcel_alog(s, "kind=at_risk text=\"%s\"", t);
     }
     qcel_deliver_kind(s, QCEL_SUB_AT_RISK);
+}
+
+int qcel_at_risk_raise(struct qcel_server *s, const char *text)
+{
+    pthread_mutex_lock(&s->lock);
+    qcel_at_risk_locked(s, text);
     pthread_mutex_unlock(&s->lock);
     return 0;
 }
