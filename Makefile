@@ -24,6 +24,12 @@ build/qcel-casefile: tools/qcel-casefile.c core/casefile.c core/modes_core.c cor
 SIGN_BIN += build/qcel-casefile
 endif
 
+# Asio adapter, tested against a simulated device with the pinned, checksum-verified standalone Asio (needs network once)
+asio-test:
+	@inc=$$(third_party/fetch.sh asio 2>/dev/null) || { echo "asio-test: SKIPPED (Asio could not be fetched and verified; needs network once)"; exit 0; }; \
+	mkdir -p build; \
+	g++ -std=c++17 -Wall -Wextra -Werror -O2 -pthread -DASIO_STANDALONE -isystem $$inc -o build/test_asio tests/host/test_asio.cpp && build/test_asio
+
 cli-test: build/qcel-confine-host build/qcel-tune $(SIGN_BIN)
 	@build/qcel-confine-host --secpol tests/host/golden/edu.manifest --facts tests/host/golden/facts_edu.txt | diff - tests/host/golden/secpol_edu.txt
 	@echo "cli: ok (--secpol matches golden)"
@@ -71,4 +77,4 @@ cppcheck:
 clean:
 	rm -rf build
 
-.PHONY: cli-test fuzz-long fuzz-smoke sanitize test cppcheck clean
+.PHONY: asio-test cli-test fuzz-long fuzz-smoke sanitize test cppcheck clean

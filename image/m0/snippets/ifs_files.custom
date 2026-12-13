@@ -4,3 +4,5 @@ lib/dll/smmu-vtd.so
 # System launch and monitor, used as the driver's supervisor in the restart test
 usr/sbin/slm
 bin/slmctl
+# C++ runtime for the Asio example
+lib/libstdc++.so.6

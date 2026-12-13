@@ -51,6 +51,13 @@ qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-stron
     -o "$vm/bin/qcel-confine" "$repo/confine/qnx/main.c" "$repo/confine/qnx/launch.c" \
     "$repo/confine/manifest.c" "$repo/confine/plan.c" "$repo/confine/facts.c" "$repo/confine/mcfg.c" -lpci
 echo "[perms=0755] qcel-confine=$vm/bin/qcel-confine" >> "$vm/local/snippets/ifs_files.custom.tests"
+# The Asio example (N5). Asio is fetched at build time with a pinned checksum, never vendored; QNX's headers lack SA_RESTART, which
+# Asio's signal_set names, so it is defined away (this program uses no signals). libqcel is built as C and linked into the C++ program.
+asio_inc=$("$repo/third_party/fetch.sh" asio)
+qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -c -x c -o "$vm/bin/libqcel.o" "$repo/lib/libqcel.c"
+qcc -Vgcc_ntox86_64_gpp -std=gnu++17 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -DASIO_STANDALONE -DSA_RESTART=0 \
+    -isystem "$asio_inc" -o "$vm/bin/n5_asio" "$repo/tests/target/n5_asio.cpp" "$vm/bin/libqcel.o" -lsocket
+echo "[perms=0755] n5_asio=$vm/bin/n5_asio" >> "$vm/local/snippets/ifs_files.custom.tests"
 # The commissioning tuner (shares the core and the mode-file parser with the host build)
 qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 \
     -o "$vm/bin/qcel-tune" "$repo/tools/qcel-tune.c" "$repo/core/tuner.c" "$repo/core/modes_core.c" "$repo/core/sched.c" \
