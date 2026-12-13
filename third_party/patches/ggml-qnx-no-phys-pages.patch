@@ -1,0 +1,13 @@
+--- a/src/ggml-cpu/ggml-cpu.cpp
++++ b/src/ggml-cpu/ggml-cpu.cpp
+@@ -369,6 +369,10 @@
+     GlobalMemoryStatusEx(&status);
+     *total = status.ullTotalPhys;
+     *free = status.ullAvailPhys;
++#elif defined(__QNX__)
++    // shortcut: QNX has no sysconf(_SC_PHYS_PAGES); report 0 (ggml's "no memory to report") rather than a wrong figure, upgrade by reading the syspage RAM entries
++    *total = 0;
++    *free = 0;
+ #else
+     long pages = sysconf(_SC_PHYS_PAGES);
+     long page_size = sysconf(_SC_PAGE_SIZE);
