@@ -16,6 +16,7 @@ step "ASan + UBSan";          make -s sanitize || bad "sanitize"
 if [ "${1:-}" != fast ]; then step "fuzz smoke"; make -s fuzz-smoke >/dev/null 2>&1 || bad "fuzz-smoke"; fi
 step "Asio adapter (pinned, checksum-verified standalone Asio; needs network once)"; make -s asio-test || bad "asio-test"
 step "ggml backend (pinned, checksum-verified ggml; needs network once)"; make -s ggml-test || bad "ggml-test"
+step "TFLite delegate (pinned TensorFlow; needs network once, first build is long)"; make -s tflite-test 2>&1 | grep -v "^INFO" || bad "tflite-test"
 step "cppcheck";              make -s cppcheck >/dev/null 2>&1 || bad "cppcheck"
 make -s clean >/dev/null
 

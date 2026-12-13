@@ -1,12 +1,12 @@
-// The device side of the qcel ggml backend on QNX: INT8 GEMM jobs through libqcel.
+// The shared INT8 GEMM device on QNX: INT8 GEMM jobs through libqcel.
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
 #include <cstring>
 
-#include "../include/qcel/qcel.h"
-#include "qcel_ggml_qnx.h"
+#include "include/qcel/qcel.h"
+#include "qcel_gemm_qnx.h"
 
 namespace {
 
@@ -48,7 +48,7 @@ int gemm(void* ctx, uint32_t m, uint32_t n, uint32_t k, const int8_t* in, const 
 
 } // namespace
 
-extern "C" int qcel_ggml_qnx_open(int fd, qcel_ggml_dev* out)
+extern "C" int qcel_gemm_qnx_open(int fd, qcel_gemm_dev* out)
 {
     auto* s = new state;
     s->fd = fd;

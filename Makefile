@@ -42,6 +42,12 @@ ggml-test:
 	g++ -std=c++17 -Wall -Wextra -Werror -O2 -pthread -I$$src/include -I$$src/src -Ilib/ggml -o build/test_ggml tests/host/test_ggml.cpp lib/ggml/qcel_ggml.cpp \
 	    $$bld/src/libggml.a $$bld/src/libggml-cpu.a $$bld/src/libggml-base.a -lm -ldl && build/test_ggml
 
+# TFLite delegate against TFLite's reference kernels on a toy int8 network, device emulated in software (pinned TensorFlow tree; its own
+# dependencies are fetched by its build; the first build is long, later ones reuse the cache)
+tflite-test:
+	@command -v cmake >/dev/null && command -v ninja >/dev/null && third_party/fetch.sh tflite >/dev/null 2>&1 || { echo "tflite-test: SKIPPED (needs network once, cmake and ninja)"; exit 0; }; \
+	set -e; sh tests/host/tflite_lock_test.sh; b=$$(third_party/build-tflite.sh host | tail -n 1); $$b/test_tflite
+
 cli-test: build/qcel-confine-host build/qcel-tune $(SIGN_BIN)
 	@build/qcel-confine-host --secpol tests/host/golden/edu.manifest --facts tests/host/golden/facts_edu.txt | diff - tests/host/golden/secpol_edu.txt
 	@echo "cli: ok (--secpol matches golden)"
@@ -116,4 +122,4 @@ cppcheck:
 clean:
 	rm -rf build
 
-.PHONY: ggml-test asio-test ossl-test ossl-rpc-test cli-test fuzz-long fuzz-smoke sanitize test cppcheck clean
+.PHONY: tflite-test ggml-test asio-test ossl-test ossl-rpc-test cli-test fuzz-long fuzz-smoke sanitize test cppcheck clean

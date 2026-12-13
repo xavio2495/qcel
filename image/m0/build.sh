@@ -71,8 +71,13 @@ $("$repo/third_party/build-ggml.sh" qnx | tail -n 1)
 EOT
 qcc -Vgcc_ntox86_64_gpp -std=gnu++17 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 \
     -isystem "$ggml_src/include" -isystem "$ggml_src/src" -o "$vm/bin/n3_ggml" "$repo/tests/target/n3_ggml.cpp" "$repo/lib/ggml/qcel_ggml.cpp" \
-    "$repo/lib/ggml/qcel_ggml_qnx.cpp" "$vm/bin/libqcel.o" "$ggml_b/src/libggml.a" "$ggml_b/src/libggml-cpu.a" "$ggml_b/src/libggml-base.a" -lsocket
+    "$repo/lib/qcel_gemm_qnx.cpp" "$vm/bin/libqcel.o" "$ggml_b/src/libggml.a" "$ggml_b/src/libggml-cpu.a" "$ggml_b/src/libggml-base.a" -lsocket
 echo "[perms=0755] n3_ggml=$vm/bin/n3_ggml" >> "$vm/local/snippets/ifs_files.custom.tests"
+# The TFLite delegate example (N1): TensorFlow 2.21.0 is fetched with a pinned checksum and built from source for QNX (static, no
+# XNNPACK), with a host flatc built first from the same tree.
+tflite_b=$("$repo/third_party/build-tflite.sh" qnx n1_tflite | tail -n 1)
+cp "$tflite_b/n1_tflite" "$vm/bin/n1_tflite"
+echo "[perms=0755] n1_tflite=$vm/bin/n1_tflite" >> "$vm/local/snippets/ifs_files.custom.tests"
 # The commissioning tuner (shares the core and the mode-file parser with the host build)
 qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 \
     -o "$vm/bin/qcel-tune" "$repo/tools/qcel-tune.c" "$repo/core/tuner.c" "$repo/core/modes_core.c" "$repo/core/sched.c" \

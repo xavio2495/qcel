@@ -18,20 +18,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "../qcel_gemm_dev.h"
 #include "ggml-backend.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* The device side, so the backend builds and is tested without QNX. gemm computes out[M*N] = saturate_int8(in[M*K] * wt[K*N])
-   with int32 accumulation, all row-major; it returns 0 or a negative error (the product is then done on the CPU). */
-typedef struct {
-    void *ctx;
-    int (*gemm)(void *ctx, uint32_t m, uint32_t n, uint32_t k, const int8_t *in, const int8_t *wt, int8_t *out);
-    uint32_t max_dim;            /* the largest M, N or K the device accepts */
-    uint64_t max_tensor_bytes;   /* the largest operand or result in bytes */
-} qcel_ggml_dev;
+/* The device side is the shared INT8 GEMM (qcel_gemm_dev.h); the same type under the ggml name. */
+typedef qcel_gemm_dev qcel_ggml_dev;
 
 typedef struct {
     uint64_t offloaded_ops;      /* products computed on the device */
