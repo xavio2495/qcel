@@ -82,6 +82,10 @@ qcc -Vgcc_ntox86_64_gpp -std=gnu++17 -Wall -Wextra -Werror -O2 -fstack-protector
     -isystem "$ggml_src/include" -isystem "$ggml_src/src" -o "$vm/bin/n3_ggml" "$repo/tests/target/n3_ggml.cpp" "$repo/lib/ggml/qcel_ggml.cpp" \
     "$repo/lib/qcel_gemm_qnx.cpp" "$vm/bin/libqcel.o" "$ggml_b/src/libggml.a" "$ggml_b/src/libggml-cpu.a" "$ggml_b/src/libggml-base.a" -lsocket
 echo "[perms=0755] n3_ggml=$vm/bin/n3_ggml" >> "$vm/local/snippets/ifs_files.custom.tests"
+# Two threads on the shared GEMM device (no ML framework needed).
+qcc -Vgcc_ntox86_64_gpp -std=gnu++17 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 \
+    -o "$vm/bin/n9_gemm_threads" "$repo/tests/target/n9_gemm_threads.cpp" "$repo/lib/qcel_gemm_qnx.cpp" "$vm/bin/libqcel.o" -lsocket
+echo "[perms=0755] n9_gemm_threads=$vm/bin/n9_gemm_threads" >> "$vm/local/snippets/ifs_files.custom.tests"
 # The ONNX Runtime provider example (N2): ONNX Runtime 1.24.4 is built from the pinned source for QNX with its QNX patch and its
 # archive dependencies taken from the SHA-256 lock (no network during the build). The provider is a plugin library that ORT loads.
 read -r ort_src ort_b <<EOT
