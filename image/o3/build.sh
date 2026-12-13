@@ -17,6 +17,8 @@ lib/libsecpol.so.1
 lib/libslog2.so.1
 lib/libslog2parse.so.1
 lib/libgcc_s.so.1
+usr/lib/libfdt.so.1
+usr/lib/libfdt.so
 bin/pidin
 bin/slog2info
 # The PCI server, its libraries and the modules it loads (the hardware module is ours, added by the PCI probe)
@@ -43,9 +45,18 @@ cat > "$vm/virt.cfg" <<'CFG'
 [ecam]
 0x4010000000;0x10000000
 CFG
+# K0 (DMA confinement) built for this architecture from the same source the x86 guest uses
+qcc -Vgcc_ntoaarch64le -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -DK0_DEVICE_BY_MMIO \
+    -o "$vm/k0_smmu_edu" "$repo/tests/target/k0_smmu_edu.c" -lsmmu -lpci || { echo "O3 k0-build: FAIL"; exit 2; }
+# smmuman's description of this machine, in the shapes the probe tries (numbers after "pci:" are decimal)
+printf 'debug 2\nsmmu armsmmuv3\nunit smmu0 0x09050000,109:106:108:107\ndevice mem:0x10100000\nuse smmu0 0x10\n' > "$vm/virt1.smmu"
+printf 'debug 2\nsmmu armsmmuv3\nunit smmu0 0x09050000,77:74:76:75\ndevice mem:0x10100000\nuse smmu0 0x10\n' > "$vm/virt2.smmu"
 cat >> "$vm/local/snippets/ifs_files.custom" <<EOF
 [perms=0755] pci_hw-qcel_ecam.so=$vm/pci_hw-qcel_ecam.so
 [perms=0644] virt.cfg=$vm/virt.cfg
+[perms=0644] virt1.smmu=$vm/virt1.smmu
+[perms=0644] virt2.smmu=$vm/virt2.smmu
+[perms=0755] k0_smmu_edu=$vm/k0_smmu_edu
 EOF
 (cd "$vm" && mkqnximage --type=qemu --arch=aarch64le --noprompt --force --clean) > "$vm.build.log" 2>&1 || { echo "O3 image-build: FAIL"; grep -iE 'error|not available|fail' "$vm.build.log" | head -5; exit 2; }
 grep -q smmuman "$vm/output/build/ifs.build" || { echo "O3 image-build: FAIL (smmuman not in the IFS)"; exit 2; }

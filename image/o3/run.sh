@@ -8,7 +8,7 @@ vm=${QNX_VM_DIR_ARM:-$QCEL_VM_ROOT/qcel-o3}
 "$(dirname "$0")/build.sh" || exit 2
 rm -f "$vm/console.sock"
 qemu-system-aarch64 -machine virt,iommu=smmuv3 -cpu cortex-a57 -smp 2 -m 1024 -no-reboot -display none \
-    -kernel "$vm/output/ifs.bin" -device edu \
+    -kernel "$vm/output/ifs.bin" -device "${O3_EDU:-edu}" ${O3_TRACE:+-d "$O3_TRACE" -D "$vm/trace.log"} \
     -chardev "socket,id=con,path=$vm/console.sock,server=on,wait=off,logfile=$vm/console.log" -serial chardev:con \
     -pidfile "$vm/qemu.pid" &
 qpid=$!
