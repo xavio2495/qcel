@@ -61,10 +61,13 @@ echo "[perms=0755] o4_stamp.sh=$here/../../tests/target/o4_stamp.sh" >> "$vm/loc
 echo "[perms=0755] mkstamps.sh=$here/../../tests/target/mkstamps.sh" >> "$vm/local/snippets/ifs_files.custom.tests"
 # The qcel-confine launcher (manifest, plan and facts parsers are shared with the host build)
 repo="$here/../.."
-qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 \
-    -o "$vm/bin/qcel-confine" "$repo/confine/qnx/main.c" "$repo/confine/qnx/launch.c" \
-    "$repo/confine/manifest.c" "$repo/confine/plan.c" "$repo/confine/facts.c" "$repo/confine/mcfg.c" "$repo/confine/stamp.c" "$repo/confine/sha256.c" -lpci
-echo "[perms=0755] qcel-confine=$vm/bin/qcel-confine" >> "$vm/local/snippets/ifs_files.custom.tests"
+# the test build (it can write a stamp from the live facts, which the checks need) and the shipped one (it cannot)
+for variant in "-DQCEL_TEST_HOOKS qcel-confine" "-DQCEL_PROD qcel-confine-prod"; do
+    qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 ${variant% *} \
+        -o "$vm/bin/${variant#* }" "$repo/confine/qnx/main.c" "$repo/confine/qnx/launch.c" \
+        "$repo/confine/manifest.c" "$repo/confine/plan.c" "$repo/confine/facts.c" "$repo/confine/mcfg.c" "$repo/confine/stamp.c" "$repo/confine/sha256.c" -lpci
+    echo "[perms=0755] ${variant#* }=$vm/bin/${variant#* }" >> "$vm/local/snippets/ifs_files.custom.tests"
+done
 # The Asio example (N5). Asio is fetched at build time with a pinned checksum, never vendored; QNX's headers lack SA_RESTART, which
 # Asio's signal_set names, so it is defined away (this program uses no signals). libqcel is built as C and linked into the C++ program.
 asio_inc=$("$repo/third_party/fetch.sh" asio)
