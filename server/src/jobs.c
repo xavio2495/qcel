@@ -501,7 +501,7 @@ static void *dispatcher(void *arg)
         if (!j) { /* everything queued is still inside its batch window: sleep until the earliest ends (or something changes) */
             struct timespec abs;
             uint64_t delta = wake - now;
-            clock_gettime(CLOCK_REALTIME, &abs);
+            clock_gettime(CLOCK_MONOTONIC, &abs);
             abs.tv_sec += (time_t)(delta / 1000000000ull);
             abs.tv_nsec += (long)(delta % 1000000000ull);
             if (abs.tv_nsec >= 1000000000L) { abs.tv_sec++; abs.tv_nsec -= 1000000000L; }
@@ -781,7 +781,7 @@ int qcel_jobs_init(struct qcel_server *s)
     pthread_attr_t at;
     struct sched_param sp;
     int rc;
-    pthread_cond_init(&s->kick, NULL);
+    qcel_cond_init_mono(&s->kick);
     qcel_queue_init(&s->queue);
     qcel_bufs_init(&s->bufs);
     pthread_attr_init(&at);

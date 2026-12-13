@@ -63,6 +63,7 @@ checks=(
   "h7-shm-handle-facts|/proc/boot/m7_handles"
   "m8-knobs-contracts-shed-subscriptions|/proc/boot/qcel-server --manifest /proc/boot/m8_modes.manifest & sleep 2; /proc/boot/m8_modes; rc=\$?; slay -f qcel-server; exit \$rc"
   "m8-controller-only|/proc/boot/qcel-server --manifest /proc/boot/m8_modes.manifest & sleep 2; on -u 1234 /proc/boot/m8_modes eperm; rc=\$?; slay -f qcel-server; exit \$rc"
+  "m8-wall-clock-step-does-not-stall-the-queue|/proc/boot/qcel-server --manifest /proc/boot/m8_modes.manifest & sleep 2; /proc/boot/m8_clock | tee /tmp/clk.out | grep -q 'CLOCK job-finishes-after-the-wall-clock-steps-back: PASS'; rc=\$?; slay -f qcel-server; exit \$rc"
   "m8-thermal-pulse-per-edge|/proc/boot/qcel-server --manifest /proc/boot/m8_modes.manifest & sleep 2; /proc/boot/m8_thermal; rc=\$?; slay -f qcel-server; exit \$rc"
   "b8-tuner-finds-planted-optimum-on-device|/proc/boot/qcel-server --manifest /proc/boot/m8_modes.manifest & sleep 2; /proc/boot/qcel-tune --device --mode lab --pref cool --contract ctl:ctl_t:50:1000:700:2000 --clk 1,2,4 --depth 1,2,4 --max 50000,100000,200000,400000 --batch-ns 0,100000,400000 2>/tmp/t.err >/tmp/t.out; grep -q 'clk_div 4, queue_depth 1' /tmp/t.err && grep -q 'max_job_cycles = 50000' /tmp/t.out && grep -q 'batch_window = \"400000ns\"' /tmp/t.out && grep -q ' 0 deadline misses' /tmp/t.err; rc=\$?; slay -f qcel-server; exit \$rc"
   "n7-casefile-from-a-real-run|ksh /proc/boot/n7_casefile.sh | tee /tmp/n7.out | grep -q '^N7 result: PASS'"

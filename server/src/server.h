@@ -2,6 +2,7 @@
 #define QCEL_SERVER_H
 
 #include <pthread.h>
+#include <time.h>
 #include "hw.h"
 #include "plugin.h"
 #include <sys/neutrino.h>
@@ -10,6 +11,7 @@
 #include "../../core/queue.h"
 #include "../../core/validator.h"
 #include "../../core/modes_core.h"
+#include "../../modes/modefile.h"
 
 #define QCEL_MAX_CTX 16
 #define QCEL_MAX_JOBS 128
@@ -64,8 +66,18 @@ struct qcel_jobrec {
     rcvid_t waiter;
 };
 
-#define QCEL_MAX_PROFILES 8
+#define QCEL_MAX_PROFILES QCEL_MD_MAX_PROFILES   /* the signed set may hold this many: one limit for both */
 #define QCEL_MAX_SUBS 16
+
+/* A condition variable whose timed waits run on the monotonic clock: a step of the wall clock must not lengthen or end a wait. */
+static inline void qcel_cond_init_mono(pthread_cond_t *c)
+{
+    pthread_condattr_t a;
+    pthread_condattr_init(&a);
+    pthread_condattr_setclock(&a, CLOCK_MONOTONIC);
+    pthread_cond_init(c, &a);
+    pthread_condattr_destroy(&a);
+}
 
 struct qcel_contract_rec { uint8_t used; int ctx_slot; uint32_t id; qcel_contract_def c; };
 struct qcel_prof { uint8_t used; char type[48]; uint32_t mask; uint64_t max_job_cycles, batch_ns; char pool[96], variant[32], mode[32]; };

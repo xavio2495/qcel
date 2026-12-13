@@ -343,8 +343,10 @@ int main(int argc, char **argv)
         int last = 0;
         memset(&p, 0, sizeof p);
         p.present_mask = QCEL_PROF_MAX_JOB; p.max_job_cycles = 1000;
-        for (i = 0; i < 9; i++) { snprintf(p.type, sizeof p.type, "type_%u", i); last = qcel_profile_set(fd, &p); }
-        report("ninth-profile-refused", last == ENOSPC, "");
+        for (i = 0; i < 32; i++) { snprintf(p.type, sizeof p.type, "type_%u", i); last = qcel_profile_set(fd, &p); }
+        report("thirty-two-profiles-accepted-like-a-signed-set", last == 0, "");
+        snprintf(p.type, sizeof p.type, "type_32");
+        report("thirty-third-profile-refused", qcel_profile_set(fd, &p) == ENOSPC, "");
         report("profiles-cleared", qcel_profile_clear(fd) == 0, "");
         strcpy(p.type, "type_x");
         report("profile-accepted-after-clear", qcel_profile_set(fd, &p) == 0, "");

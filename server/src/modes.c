@@ -53,7 +53,7 @@ void qcel_modes_init(struct qcel_server *s)
     s->cfg.clk_div = 1; s->cfg.queue_depth = s->dev.jobs.limit; s->cfg.max_job_cycles = s->mf.max_job_cycles; s->cfg.batch_window_ns = 0;
     s->generation = 1;
     s->next_contract_id = 0;
-    pthread_cond_init(&s->cfgdone, NULL);
+    qcel_cond_init_mono(&s->cfgdone);
     s->secpol = secpol_open(NULL, 0); /* NULL without a policy: client types are then all 0 */
     recompute_blocking(s);
     qcel_alog(s, "kind=start f_hz=%llu overhead=%u depth_max=%u job_max=%llu clk_max=%u", (unsigned long long)s->env.f_hz,
@@ -193,7 +193,7 @@ int qcel_cfg_request(struct qcel_server *s, const qcel_cfg *want, qcel_config_t 
     }
     s->pending_cfg = *want; s->has_pending = 1; s->cfg_rc = 0;
     pthread_cond_signal(&s->kick);
-    clock_gettime(CLOCK_REALTIME, &ts);
+    clock_gettime(CLOCK_MONOTONIC, &ts);
     ts.tv_sec += 10; /* liveness bound only: a configuration applies when the device is between jobs */
     while (s->has_pending) {
         if (pthread_cond_timedwait(&s->cfgdone, &s->lock, &ts) != 0) { s->has_pending = 0; rc = EBUSY; break; }
