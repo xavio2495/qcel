@@ -33,15 +33,16 @@ for src in "$here"/../../tools/*.c; do
   qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -DQCEL_TEST_HOOKS -o "$bin" "$src"
   echo "[perms=0755] $(basename "$bin")=$bin" >> "$vm/local/snippets/ifs_files.custom.tests"
 done
-# The server, cross-compiled by its own makefile into a scratch directory
-make -s -C "$here/../../server" BUILD="$vm/server" EXTRA_CFLAGS=-DQCEL_TEST_HOOKS
+# The server, cross-compiled by its own makefile into a scratch directory. -B: the VM folder is shared by every worktree, so
+# objects left by another checkout must never be reused (make compares timestamps, not sources).
+make -s -B -C "$here/../../server" BUILD="$vm/server" EXTRA_CFLAGS=-DQCEL_TEST_HOOKS
 echo "[perms=0755] qcel-server=$vm/server/qcel-server" >> "$vm/local/snippets/ifs_files.custom.tests"
 # The production build, without the test-only devctl: the hostile-input client runs against this one
-make -s -C "$here/../../server" BUILD="$vm/server-prod"
+make -s -B -C "$here/../../server" BUILD="$vm/server-prod"
 echo "[perms=0755] qcel-server-prod=$vm/server-prod/qcel-server" >> "$vm/local/snippets/ifs_files.custom.tests"
 # DEVELOPMENT ONLY, only when asked for: the server with the rpc-accel plug-in, under its own name
 if [ -n "${QCEL_RPC_DEV:-}" ]; then
-  make -s -C "$here/../../server" BUILD="$vm/server-rpc" RPC_DEV=1
+  make -s -B -C "$here/../../server" BUILD="$vm/server-rpc" RPC_DEV=1
   echo "[perms=0755] qcel-server-rpc=$vm/server-rpc/qcel-server" >> "$vm/local/snippets/ifs_files.custom.tests"
 fi
 echo "[perms=0644] qcel.slm.xml=$here/qcel.slm.xml" >> "$vm/local/snippets/ifs_files.custom.tests"
