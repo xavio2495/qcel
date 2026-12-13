@@ -47,17 +47,9 @@ case "$what" in
     top=onnxruntime-1.24.4
     inc=$dest/$name/cmake/CMakeLists.txt
     ;;
-  ort-host)
-    # Microsoft's prebuilt ONNX Runtime 1.24.4 for x86-64 Linux, used only to test the execution provider on the host.
-    name=onnxruntime-linux-x64-1.24.4
-    url=https://github.com/microsoft/onnxruntime/releases/download/v1.24.4/onnxruntime-linux-x64-1.24.4.tgz
-    sha=3a211fbea252c1e66290658f1b735b772056149f28321e71c308942cdb54b747
-    top=onnxruntime-linux-x64-1.24.4
-    inc=$dest/$name/include/onnxruntime_c_api.h
-    ;;
-  *) echo "usage: fetch.sh asio|ggml|tflite|ort|ort-host" >&2; exit 2;;
+  *) echo "usage: fetch.sh asio|ggml|tflite|ort" >&2; exit 2;;
 esac
-out=$inc; case "$what" in ggml|tflite|ort|ort-host) out=$dest/$name;; esac
+out=$inc; case "$what" in ggml|tflite|ort) out=$dest/$name;; esac
 if [ -e "$inc/asio.hpp" -o -e "$inc" ] && [ -f "$dest/$name/.verified" ]; then echo "$out"; exit 0; fi
 mkdir -p "$dest"
 tmp=$(mktemp -d "$dest/.fetch.XXXXXX"); trap 'rm -rf "$tmp"' EXIT
