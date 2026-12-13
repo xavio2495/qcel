@@ -1,0 +1,17 @@
+# Archive dependencies of the ONNX Runtime build: <CMake content name> <https URL> <SHA-256 of the archive>.
+# fetch-archive-deps.sh downloads each one, refuses it unless its SHA-256 matches this file (checked before extraction), and the
+# ORT build is told to use those directories and to fetch nothing (FETCHCONTENT_FULLY_DISCONNECTED). ORT's own cmake/deps.txt pins
+# these by SHA-1, which is not collision-safe; this file is the pin that counts. Content names are the ones ORT's CMake uses.
+# protoc_binary is a prebuilt protoc that the build runs on the host: it is trusted exactly as far as its checksum here.
+abseil_cpp https://github.com/abseil/abseil-cpp/archive/refs/tags/20250814.0.zip b2bdcf6682d8cb53df365bcc5d6c318a22e55821d9978a10fdb61404c026daff
+date https://github.com/HowardHinnant/date/archive/refs/tags/v3.0.1.zip f4300b96f7a304d4ef9bf6e0fa3ded72159f7f2d0f605bdde3e030a0dba7cf9f
+eigen3 https://github.com/eigen-mirror/eigen/archive/1d8b82b0740839c0de7f1242a3585e3390ff5f33/eigen-1d8b82b0740839c0de7f1242a3585e3390ff5f33.zip 6a60d76351f97132669daeeb721d6bf14b008101883ad2d687a3201c5c461eb0
+flatbuffers https://github.com/google/flatbuffers/archive/refs/tags/v23.5.26.zip 57bd580c0772fd1a726c34ab8bf05325293bc5f9c165060a898afa1feeeb95e1
+gsl https://github.com/microsoft/GSL/archive/refs/tags/v4.0.0.zip eb91fcb10a6aa5ccb1d224e07a56c8ecffe9a1bb601fa1848276ec46a2200bfb
+mp11 https://github.com/boostorg/mp11/archive/refs/tags/boost-1.82.0.zip 81431bdc44c439a324e02c07ed067f8f556419fd86f2d8b486ff568df6aac899
+nlohmann_json https://github.com/nlohmann/json/archive/refs/tags/v3.11.3.zip 04022b05d806eb5ff73023c280b68697d12b93e1b7267a0b22a1a39ec7578069
+onnx https://github.com/onnx/onnx/archive/refs/tags/v1.20.1.zip a003e1f628406382c61900db668aa86c27afa8570dde7b9aced159579a443ab7
+protobuf https://github.com/protocolbuffers/protobuf/archive/refs/tags/v21.12.zip 6a31b662deaeb0ac35e6287bda2f3369b19836e6c9f8828d4da444346f420298
+protoc_binary https://github.com/protocolbuffers/protobuf/releases/download/v21.12/protoc-21.12-linux-x86_64.zip 3a4c1e5f2516c639d3079b1586e703fc7bcfa2136d58bda24d1d54f949c315e8
+re2 https://github.com/google/re2/archive/refs/tags/2024-07-02.zip a835fe55fbdcd8e80f38584ab22d0840662c67f2feb36bd679402da9641dc71e
+safeint https://github.com/dcleblanc/SafeInt/archive/refs/tags/3.0.28.zip 3ffbd9a2fdff45da77da3e7269e9aa512ea43bed5c38ce8fd8f3d1068a032c3f

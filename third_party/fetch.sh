@@ -39,9 +39,25 @@ case "$what" in
     top=tensorflow-2.21.0
     inc=$dest/$name/tensorflow/lite/CMakeLists.txt
     ;;
-  *) echo "usage: fetch.sh asio|ggml|tflite" >&2; exit 2;;
+  ort)
+    # ONNX Runtime 1.24.4 (MIT) source. Its archive dependencies are locked by SHA-256 in third_party/ort-deps.lock.
+    name=onnxruntime-1.24.4
+    url=https://github.com/microsoft/onnxruntime/archive/refs/tags/v1.24.4.tar.gz
+    sha=0cf4d2ee4392fbb8aedaabc6b2ba11b4a680d1071fa4f75546c2289ca5b404cf
+    top=onnxruntime-1.24.4
+    inc=$dest/$name/cmake/CMakeLists.txt
+    ;;
+  ort-host)
+    # Microsoft's prebuilt ONNX Runtime 1.24.4 for x86-64 Linux, used only to test the execution provider on the host.
+    name=onnxruntime-linux-x64-1.24.4
+    url=https://github.com/microsoft/onnxruntime/releases/download/v1.24.4/onnxruntime-linux-x64-1.24.4.tgz
+    sha=3a211fbea252c1e66290658f1b735b772056149f28321e71c308942cdb54b747
+    top=onnxruntime-linux-x64-1.24.4
+    inc=$dest/$name/include/onnxruntime_c_api.h
+    ;;
+  *) echo "usage: fetch.sh asio|ggml|tflite|ort|ort-host" >&2; exit 2;;
 esac
-out=$inc; [ "$what" = ggml -o "$what" = tflite ] && out=$dest/$name
+out=$inc; case "$what" in ggml|tflite|ort|ort-host) out=$dest/$name;; esac
 if [ -e "$inc/asio.hpp" -o -e "$inc" ] && [ -f "$dest/$name/.verified" ]; then echo "$out"; exit 0; fi
 mkdir -p "$dest"
 tmp=$(mktemp -d "$dest/.fetch.XXXXXX"); trap 'rm -rf "$tmp"' EXIT
