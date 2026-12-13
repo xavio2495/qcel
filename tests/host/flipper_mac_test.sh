@@ -54,12 +54,17 @@ dup=$(awk 'NR>1 && $0==prev {d++} {prev=$0} END{print d+0}' "$work/o6"); n=$(wc 
 if [ "$dup" == 0 ] && [ "$(tail -1 "$work/o6")" == "STATE stopped" ] && [ "$n" -lt 10 ] && [ "$n" -ge 1 ]; then echo "flipper-mac rate-limit-coalesces-and-ends-off: PASS"
 else echo "flipper-mac rate-limit-coalesces-and-ends-off: FAIL"; cat "$work/o6"; fails=$((fails+1)); fi
 
-# The relay does not trust the Mac: only the two exact lines pass, whatever arrives.
-{ printf '%s\n' "STATE hacked" "STATE carrying extra" " STATE carrying" "STATE  carrying" "state carrying" "POWER mains" "STATE carrying;reboot"
-  printf 'STATE carrying\r\n'; printf 'STATE carrying\0\n'
-  head -c 100000 /dev/zero | tr '\0' 'x'; printf 'STATE carrying\n'
-  head -c 2000 /dev/urandom | tr -d '\n'; printf '\n'; } > "$work/h1"
-rm -f "$work/o7"; "$relay" --stdin --out-file "$work/o7" --max-per-second 50 < "$work/h1" 2>/dev/null
+# The relay does not trust the Mac: only the two exact lines pass, whatever arrives. Spaced out so that a line wrongly
+# accepted is sent, not merged away by the rate limit (bash read is not used here: it would drop the NUL bytes itself).
+hostile() {
+    local l
+    for l in "STATE hacked" "STATE carrying extra" " STATE carrying" "STATE  carrying" "state carrying" "POWER mains" "STATE carrying;reboot"; do
+        printf '%s\n' "$l"; sleep 0.1; done
+    printf 'STATE carrying\r\n'; sleep 0.1; printf 'STATE carrying\0\n'; sleep 0.1; printf '\0STATE carrying\n'; sleep 0.1
+    head -c 100000 /dev/zero | tr '\0' 'x'; printf 'STATE carrying\n'; sleep 0.1
+    head -c 2000 /dev/urandom | tr -d '\n'; printf '\n'; sleep 0.1
+}
+rm -f "$work/o7"; hostile | "$relay" --stdin --out-file "$work/o7" --max-per-second 50 2>/dev/null
 expect "relay-refuses-everything-but-its-two-lines" "$work/o7" "STATE stopped"
 
 printf 'STATE carrying\nSTATE stopped\nSTATE carrying\n' > "$work/h2"

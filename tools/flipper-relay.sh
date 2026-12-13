@@ -92,6 +92,6 @@ while :; do
     if [ ${#chunk} -eq 65 ] || [ ${#line} -gt 64 ]; then discard=1 ignored=$((ignored + 1)); continue; fi   # overlong: drop to the next newline
     if [ $discard -eq 1 ]; then discard=0; continue; fi
     take "$line"; send
-done < <(src)
+done < <(src | stdbuf -o0 tr '\000' '\001')   # bash read drops NUL bytes; as \001 they make the line unequal instead
 desired=$off; send force
 echo "flipper-relay: link ended; $forwarded lines forwarded, $ignored ignored, state left at $off" >&2
