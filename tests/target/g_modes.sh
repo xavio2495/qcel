@@ -90,6 +90,8 @@ send "fake limit 0"
 # G3/G4: scheduling knobs per knob, and the CPU side, with the reason
 /proc/boot/x2_confine_launch hold >/dev/null 2>&1 &
 tpid=$!
+on -u 1234 /proc/boot/x2_confine_launch hold >/dev/null 2>&1 &
+opid=$!
 sleep 1
 settle
 echo lab-sporadic > $M
@@ -99,12 +101,14 @@ settle
 echo lab > $M
 check g3-priority-applied "st | grep -q 'sched x2_confine_launch priority: applied (prio 25'"
 check g3-priority-in-effect "pidin -p x2_confine_launch | grep -q ' 25r '"
+check g3-other-uid-process-not-managed "st | grep -q 'sched x2_confine_launch priority: applied (prio 25, 1 process)' && [ \"\$(pidin -p x2_confine_launch | grep -c ' 25r ')\" = 1 ]"
 check g3-runmask-not-applied "st | grep -q 'sched x2_confine_launch runmask: not applied (runmask of another process cannot be changed)'"
 check g4-cpu-not-applied "st | grep -q 'cpu: not applied (no dvfsmgr backend)'"
 settle
 echo lab-missing > $M
-check g3-missing-process-reported "st | grep -q 'sched no_such_process: not applied (no process with that name is running)'"
+check g3-missing-process-reported "st | grep -q 'sched no_such_process: not applied (no process with that name is running, owned by uid 0)'"
 kill $tpid 2>/dev/null
+slay -f x2_confine_launch >/dev/null 2>&1
 
 # G5: profiles by the caller's type (no policy here: the uid fallback key)
 settle
@@ -133,7 +137,7 @@ wait $dpid 2>/dev/null
 # The production daemon has no stand-in server and no way to be fed made-up readings, even by root.
 check gprod-refuses-fake-server "! /proc/boot/qcel-modes-prod --fake-server"
 check gprod-refuses-manual-ticks "! /proc/boot/qcel-modes-prod --manual-ticks"
-/proc/boot/qcel-modes-prod --modes /proc/boot/g_modes.toml 2>/tmp/gp.log &
+/proc/boot/qcel-modes-prod --modes /proc/boot/g_prod.toml 2>/tmp/gp.log &
 ppid=$!
 sleep 1
 check gprod-serves "st | head -1 | grep -q '^mode=balanced'"

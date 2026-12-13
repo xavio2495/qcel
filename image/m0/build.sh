@@ -66,17 +66,30 @@ qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-stron
 echo "[perms=0755] qcel-casefile=$vm/bin/qcel-casefile" >> "$vm/local/snippets/ifs_files.custom.tests"
 # The qcel-modes daemon and its on-target check script
 modes_src=("$repo/modes/qnx/daemon.c" "$repo/modes/qnx/knobs.c" "$repo/modes/qnx/server_if.c" "$repo/modes/ctl.c"
-           "$repo/modes/modefile.c" "$repo/modes/serial.c" "$repo/server/src/log.c")
+           "$repo/modes/modefile.c" "$repo/modes/serial.c" "$repo/modes/profset.c" "$repo/modes/crypto/verify.c"
+           "$repo/core/signed_profiles.c" "$repo/server/src/log.c")
 # the test build (stand-in server, manual ticks, made-up readings) and the production build
 qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -DQCEL_TEST_HOOKS \
-    -o "$vm/bin/qcel-modes" "${modes_src[@]}" -lslog2 -lsecpol
+    -o "$vm/bin/qcel-modes" "${modes_src[@]}" -lslog2 -lsecpol -lcrypto
 qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 \
-    -o "$vm/bin/qcel-modes-prod" "${modes_src[@]}" -lslog2 -lsecpol
+    -o "$vm/bin/qcel-modes-prod" "${modes_src[@]}" -lslog2 -lsecpol -lcrypto
 echo "[perms=0755] qcel-modes-prod=$vm/bin/qcel-modes-prod" >> "$vm/local/snippets/ifs_files.custom.tests"
+# The daemon verifies signed profile sets with OpenSSL's libcrypto, which the image must carry
+echo "[perms=0755] libcrypto.so.3=$QNX_TARGET/x86_64/usr/lib/libcrypto.so.3" >> "$vm/local/snippets/ifs_files.custom.tests"
+# Optional data files for a test (signed sets, keys): EXTRA_IFS_DATA=/abs/dir installs each file under /proc/boot, mode 0644
+if [ -n "${EXTRA_IFS_DATA:-}" ]; then
+  for f in "$EXTRA_IFS_DATA"/*; do [ -f "$f" ] && echo "[perms=0644] $(basename "$f")=$f" >> "$vm/local/snippets/ifs_files.custom.tests"; done
+fi
 echo "[perms=0755] qcel-modes=$vm/bin/qcel-modes" >> "$vm/local/snippets/ifs_files.custom.tests"
 echo "[perms=0755] g_modes.sh=$repo/tests/target/g_modes.sh" >> "$vm/local/snippets/ifs_files.custom.tests"
 echo "[perms=0755] n7_casefile.sh=$repo/tests/target/n7_casefile.sh" >> "$vm/local/snippets/ifs_files.custom.tests"
 echo "[perms=0644] g_modes.toml=$repo/tests/target/g_modes.toml" >> "$vm/local/snippets/ifs_files.custom.tests"
+echo "[perms=0755] g_signed.sh=$repo/tests/target/g_signed.sh" >> "$vm/local/snippets/ifs_files.custom.tests"
+echo "[perms=0755] g_real.sh=$repo/tests/target/g_real.sh" >> "$vm/local/snippets/ifs_files.custom.tests"
+echo "[perms=0644] g_real.toml=$repo/tests/target/g_real.toml" >> "$vm/local/snippets/ifs_files.custom.tests"
+echo "[perms=0644] g_signed.toml=$repo/tests/target/g_signed.toml" >> "$vm/local/snippets/ifs_files.custom.tests"
+echo "[perms=0644] g_typed.toml=$repo/tests/target/g_typed.toml" >> "$vm/local/snippets/ifs_files.custom.tests"
+echo "[perms=0644] g_prod.toml=$repo/tests/target/g_prod.toml" >> "$vm/local/snippets/ifs_files.custom.tests"
 for mf in "$repo"/tests/target/*.manifest; do
   [ -e "$mf" ] && echo "[perms=0644] $(basename "$mf")=$mf" >> "$vm/local/snippets/ifs_files.custom.tests"
 done

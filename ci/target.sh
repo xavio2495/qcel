@@ -17,6 +17,11 @@ export QEMU_EXTRA="-device simnpu,fault-inject=on,thermal=on"
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 
+# Signed profile sets for the daemon test, made now with a throwaway key (never stored)
+sp_dir=$(mktemp -d)
+trap 'rm -f "$log"; rm -rf "$sp_dir"' EXIT
+make -s -C "$root" build/mksigned >"$log" 2>&1 && "$root/build/mksigned" "$sp_dir" || { echo "TARGET signed-sets: FAIL"; tail -5 "$log"; exit 2; }
+export EXTRA_IFS_DATA=$sp_dir
 "$root/image/m0/build.sh" >"$log" 2>&1 || { echo "TARGET image-build: FAIL"; tail -20 "$log"; exit 2; }
 
 # Each check is a shell command on the guest whose exit status decides PASS or FAIL. Tests that
@@ -71,6 +76,8 @@ checks=(
   "x2-confined-server-selftest|/proc/boot/qcel-confine /proc/boot/x2_simnpu.manifest -- /proc/boot/qcel-server --manifest /proc/boot/x2_simnpu.manifest --selftest 10000 | grep -q '^SELFTEST PASS'"
   "x2-confined-server-devctl|/proc/boot/qcel-confine /proc/boot/x2_simnpu.manifest -- /proc/boot/qcel-server --manifest /proc/boot/x2_simnpu.manifest & sleep 3; /proc/boot/m2_devctl; rc=\$?; slay -f qcel-server; exit \$rc"
   "g-modes-daemon|ksh /proc/boot/g_modes.sh | tee /tmp/gm.out | grep -q '^GMODES result: PASS'"
+  "g-modes-real-server|ksh /proc/boot/g_real.sh | tee /tmp/greal.out | grep -q '^GREAL result: PASS'"
+  "g13-signed-profiles|ksh /proc/boot/g_signed.sh | tee /tmp/gsig.out | grep -q '^GSIGNED result: PASS'"
 )
 cmds=()
 for c in "${checks[@]}"; do

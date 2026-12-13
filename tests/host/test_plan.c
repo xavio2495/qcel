@@ -81,6 +81,20 @@ static void table(void)
         ma.has_accel = 1; ma.ist_priority = 200;
         CHECK(qcel_confine_plan(&ma, &f, &p) == QCEL_PLAN_OK);
         CHECK(p.op[3].kind == QCEL_AB_PRIORITY && p.op[3].start == 0 && p.op[3].end == 200);
+        {   /* only a driver with an accelerator imports client buffers: it alone locks them and maps them for the device */
+            unsigned k, lock = 0, target = 0, lock_plain = 0, target_plain = 0, none_target = 0;
+            qcel_manifest mn = ma;
+            for (k = 0; k < p.n; k++) { lock += !strcmp(p.op[k].name, "mem_lock"); target += !strcmp(p.op[k].name, "smmu/target"); }
+            CHECK(lock == 1 && target == 1);
+            CHECK(qcel_confine_plan(&m, &f, &p) == QCEL_PLAN_OK);
+            for (k = 0; k < p.n; k++) { lock_plain += !strcmp(p.op[k].name, "mem_lock"); target_plain += !strcmp(p.op[k].name, "smmu/target"); }
+            CHECK(lock_plain == 0 && target_plain == 0);
+            mn.confine_none = 1;
+            CHECK(qcel_confine_plan(&mn, &f, &p) == QCEL_PLAN_OK);
+            for (k = 0; k < p.n; k++) { none_target += !strcmp(p.op[k].name, "smmu/target"); lock_plain += !strcmp(p.op[k].name, "mem_lock"); }
+            CHECK(none_target == 0 && lock_plain == 1);
+            CHECK(qcel_confine_plan(&ma, &f, &p) == QCEL_PLAN_OK);
+        }
         ma.ist_priority = 0;
         CHECK(qcel_confine_plan(&ma, &f, &p) == QCEL_PLAN_E_ARG);
     }
@@ -210,7 +224,8 @@ static void property(void)
                 CHECK(o->kind == QCEL_AB_NAMED);
                 CHECK(strcmp(o->name, "pathspace") == 0 || strcmp(o->name, "prot_exec") == 0 || strcmp(o->name, "map_fixed") == 0 ||
                       strcmp(o->name, "public_channel") == 0 || strcmp(o->name, "rsrcdbmgr") == 0 ||
-                      (!m.confine_none && strcmp(o->name, "smmu/attach") == 0));
+                      (m.has_accel && strcmp(o->name, "mem_lock") == 0) ||
+                      (!m.confine_none && (strcmp(o->name, "smmu/attach") == 0 || (m.has_accel && strcmp(o->name, "smmu/target") == 0))));
             }
         }
         CHECK(qcel_secpol_render(&m, &p, out, sizeof out) > 0);

@@ -48,6 +48,7 @@ enum {
 
 typedef struct {
     char name[QCEL_MD_NAME_LEN];   /* process the daemon schedules */
+    uint32_t uid;                  /* the owner of the processes it schedules; the daemon reads no other process (default 0) */
     uint16_t prio;                 /* 1..255 */
     uint32_t runmask;              /* 0 = leave unchanged */
     uint8_t sporadic;              /* budget, period and low are set */
@@ -98,6 +99,11 @@ typedef struct {
     uint32_t rate_max, rate_window;            /* at most rate_max switches per rate_window ticks */
     uint8_t has_operator_uid;
     uint32_t operator_uid;                     /* only this uid may write /dev/qcel/mode */
+    /* Where profiles come from: a set signed with the integrator's Ed25519 key. All three or none. */
+    uint8_t has_profile_set;
+    char profiles_key[QCEL_MD_PATH_LEN];       /* the raw 32-byte public key, base64 */
+    char profiles_set[QCEL_MD_PATH_LEN];       /* the signed profile-set file */
+    char profiles_state[QCEL_MD_PATH_LEN];     /* the last accepted version; root-only; written by the daemon */
 } qcel_md_policy;
 
 typedef struct {
@@ -119,6 +125,11 @@ int qcel_modes_defaults(qcel_modefile *out);
 /* The built-in modes plus a user file. User modes may not reuse a built-in name; profiles may name any
    mode. On error *out is zeroed. */
 int qcel_modes_load(const char *user, size_t len, qcel_modefile *out, unsigned *err_line);
+
+/* The profile tables of a signed set, against the modes of `base`. The text may hold ONLY [profile."type"."mode"] tables
+   (a [mode] or [policy] section is refused), and every profile must name a mode of base. *out is base with its profiles
+   replaced by the set's; on error it is zeroed and base is untouched. */
+int qcel_modes_load_profiles(const qcel_modefile *base, const char *text, size_t len, qcel_modefile *out, unsigned *err_line);
 
 const qcel_mode *qcel_modes_find(const qcel_modefile *m, const char *name);
 /* The name rules the parser applies: a mode name, and a lower-case token (machine states, variants). */

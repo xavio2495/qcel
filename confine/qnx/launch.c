@@ -209,6 +209,7 @@ static int named_id(const char *n)
     if (!strcmp(n, "map_fixed")) return PROCMGR_AID_MAP_FIXED;
     if (!strcmp(n, "prot_exec")) return PROCMGR_AID_PROT_EXEC;
     if (!strcmp(n, "public_channel")) return PROCMGR_AID_PUBLIC_CHANNEL;
+    if (!strcmp(n, "mem_lock")) return PROCMGR_AID_MEM_LOCK;
     /* abilities a service registers (smmu/attach) have no fixed number: ask the process manager */
     if (strchr(n, '/')) return procmgr_ability_lookup(n);
     return -1;

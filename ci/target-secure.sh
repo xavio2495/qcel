@@ -29,12 +29,25 @@ enforce_cmds() {   # args: own BAR, foreign BAR, foreign interrupt
     "on -T qcel_drv_t /proc/boot/qcel-server --selftest 2000 | grep -q '^SELFTEST PASS'; echo \"SECURE confined-selftest: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"" \
     "on -T qcel_drv_t /proc/boot/qcel-server & p=\$!; sleep 3; /proc/boot/m2_devctl >/dev/null; r=\$?; kill \$p; wait \$p; echo \"SECURE confined-devctl: \$( [ \$r -eq 0 ] && echo PASS || echo FAIL )\"" \
     "on -T qcel_drv_t /proc/boot/h5_secpol_probe $1 $2 $3" \
+    "/proc/boot/x2_confine_launch hold >/dev/null 2>&1 & sleep 1; echo held" \
     "on -T qcel_modes_t /proc/boot/qcel-modes --modes /proc/boot/g_modes.toml --manual-ticks --fake-server 2>/tmp/m.log & sleep 2; echo started" \
     "echo 'tick 30' > /dev/qcel/modes-in; echo lab > /dev/qcel/mode; head -1 /dev/qcel/mode | grep -q 'mode=lab'; echo \"SECURE modes-daemon-serves: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"" \
+    "grep -q 'sched x2_confine_launch priority: applied (prio 25, 1 process)' /dev/qcel/mode; echo \"SECURE modes-daemon-schedules-under-policy: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"" \
     "on -T g5_client_t /proc/boot/g5_client | grep -q 'type = g5_client_t' && on -T g5_client_t /proc/boot/g5_client | grep -q 'accel.max_job_cycles = 400000'; echo \"SECURE g5-typed-client-gets-its-profile: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"" \
     "cp /proc/boot/g5_client /tmp/blue_client; on -T g5_client_t /tmp/blue_client | grep -q 'type = g5_client_t' && on -T g5_client_t /tmp/blue_client | grep -q 'accel.max_job_cycles = 400000'; echo \"SECURE g5-renamed-binary-same-profile: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"" \
     "on -T g5_other_t /proc/boot/g5_client | grep -q 'type = g5_other_t' && on -T g5_other_t /proc/boot/g5_client | grep -q 'no profile for this type'; echo \"SECURE g5-other-type-has-none: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"" \
-    "slay qcel-modes; sleep 1; echo stopped"
+    "slay qcel-modes; slay -f x2_confine_launch; sleep 1; echo stopped" \
+    "on -T qcel_drv_t /proc/boot/qcel-server --manifest /proc/boot/m8_typed.manifest 2>/tmp/s2.log & sleep 3; echo server" \
+    "on -T qcel_modes_t /proc/boot/qcel-modes --modes /proc/boot/g_typed.toml --server /dev/qcel/0 --tick-ms 100 2>/tmp/m2.log & sleep 2; echo daemon" \
+    "on -T m8_client_t /proc/boot/m8_profile check e2big >/tmp/p1.out 2>&1; echo \"SECURE typed-profile-refuses-a-big-job: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"" \
+    "cp /proc/boot/m8_profile /tmp/m8_blue; on -T m8_client_t /tmp/m8_blue check e2big >/tmp/p2.out 2>&1; echo \"SECURE typed-profile-follows-the-type-not-the-binary: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"" \
+    "/proc/boot/m8_profile check ok >/tmp/p3.out 2>&1; echo \"SECURE untyped-client-is-not-limited: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"" \
+    "on -u 1234 /proc/boot/g_peek hold & sleep 1; echo other-user-process" \
+    "on -T qcel_modes_t /proc/boot/g_peek denied 1234 >/tmp/p5.out 2>&1; echo \"SECURE modes-daemon-cannot-inspect-another-process: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"" \
+    "slay -f g_peek; echo peek-done" \
+    "/proc/boot/m3_example >/tmp/p4.out 2>&1; echo \"SECURE confined-import-and-job: \$( [ \$? -eq 0 ] && echo PASS || echo FAIL )\"" \
+    "slay qcel-modes; slay qcel-server; sleep 1; echo stopped2" \
+    "for f in /tmp/s2.log /tmp/m2.log /tmp/p1.out /tmp/p2.out /tmp/p3.out /tmp/p4.out /tmp/p5.out; do tail -6 \$f | sed \"s|^|LOG \$f: |\"; done"
 }
 mapfile -t learn_cmds < <(enforce_cmds 0xfeb95000 0xfea00000 257)
 "$root/image/m0/session.sh" \
@@ -58,6 +71,11 @@ s = re.sub(r'# === Rules for type qcel_drv_t =+\n.*?(?=^# === Rules for type |\Z
 f = re.sub(r'^type qcel_drv_t;\n', '', open(frag).read(), flags=re.M)
 if 'type qcel_drv_t;' not in s:
     f = 'type qcel_drv_t;\n' + f
+# The daemon needs no way into another process: it finds processes by the world-readable name in /proc and owner of their
+# directory, and schedules them with the scheduler calls. Whatever the learn run saw, it gets no cross-process memory read.
+def strip(m):
+    return re.sub(r'^[ \t]*xprocess_mem_read(:[0-9,\-]+)?[ \t]*\n', '', m.group(0), flags=re.M)
+s = re.sub(r'# === Rules for type qcel_modes_t =+\n.*?(?=^# === Rules for type |\Z)', strip, s, flags=re.S | re.M)
 open(out, 'w').write(s.rstrip() + '\n\n' + f)
 EOF
 # The daemon's own type, as learned: whatever it needed while running, and nothing it did not. Same-uid scheduling needed
@@ -72,7 +90,8 @@ body = m.group(1)
 abil = re.search(r'allow qcel_modes_t self:ability \{(.*?)\};', body, flags=re.S)
 names = sorted({w.split(":")[0] for w in abil.group(1).split()}) if abil else []
 bad = [n for n in names if n in ("mem_phys", "interrupt", "io", "setuid", "setgid", "spawn_setuid", "spawn_setgid", "mem_peer", "mem_add", "mem_special", "reboot", "clockset")]
-print("SECURE info: qcel_modes_t abilities learned: " + (" ".join(names) or "(none)"))
+print("SECURE info: qcel_modes_t abilities in force: " + (" ".join(names) or "(none)"))
+bad += [n for n in names if n.startswith("xprocess_")]       # no way into another process, at any range
 print("SECURE modes-policy-least-privilege: %s" % ("FAIL (grants " + " ".join(bad) + ")" if bad else "PASS"))
 sys.exit(1 if bad else 0)
 PY
@@ -86,9 +105,9 @@ foreign_bar=0xfea00000          # edu's BAR0 in this machine
 foreign_irq=$(( ${irqs[0]} - 1 ))
 mapfile -t cmds < <(enforce_cmds "$bar" "$foreign_bar" "$foreign_irq")
 out=$("$root/image/m0/session.sh" "${cmds[@]}" 2>&1 | tr -d '\r')
-printf '%s\n' "$out" | grep -E '^(SECURE|H5) '
+printf '%s\n' "$out" | grep -E '^(SECURE|H5|LOG) '
 fails=$(printf '%s\n' "$out" | grep -cE '^(SECURE|H5) .*: FAIL')
 n=$(printf '%s\n' "$out" | grep -cE '^(SECURE [a-z0-9-]+|H5 (own|foreign)[a-z-]*): ')
-[ "$n" -eq 10 ] || { echo "SECURE harness: FAIL (got $n of 10 checks)"; printf '%s\n' "$out" | tail -25; exit 2; }
+[ "$n" -eq 16 ] || { echo "SECURE harness: FAIL (got $n of 16 checks)"; printf '%s\n' "$out" | tail -25; exit 2; }
 echo "SECURE result: $([ "$fails" -eq 0 ] && echo PASS || echo FAIL) ($fails failed)"
 [ "$fails" -eq 0 ]
