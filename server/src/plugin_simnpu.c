@@ -155,8 +155,9 @@ static int s_faulted(struct qcel_dev *d) { return (rd(d, R_STATUS) & 8u) != 0; }
 static int s_thermal(struct qcel_dev *d, unsigned *hot, unsigned *temp_mc)
 {
     if (!(rd(d, R_CAPS) & 16u)) return -ENOTSUP;
-    *hot = (rd(d, R_STATUS) & 64u) != 0;
+    /* TEMP first: reading it brings the model up to now, and STATUS.HOT must be read after that to agree with it */
     *temp_mc = rd(d, 0x064);
+    *hot = (rd(d, R_STATUS) & 64u) != 0;
     return 0;
 }
 
