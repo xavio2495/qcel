@@ -1,14 +1,26 @@
 CC = gcc
 # The signed-profile loader is tested against real Ed25519 when OpenSSL is installed.
 OSSL_TEST := $(if $(shell pkg-config --exists openssl && echo y),ossl-test ossl-rpc-test)
+ifeq ($(OSSL_TEST),)
+ifneq ($(QCEL_SKIP_OPENSSL),1)
+NEED_OPENSSL = need-openssl
+endif
+endif
 OSSL_SRC = tests/host/ossl_profset.c $(CORE) modes/crypto/verify.c
 OSSL_FLAGS = -D_POSIX_C_SOURCE=200809L $(shell pkg-config --cflags --libs openssl 2>/dev/null)
 CFLAGS = -std=c99 -Wall -Wextra -Werror -O2
 CORE = $(wildcard core/*.c confine/*.c modes/*.c) server/src/devcore.c server/src/plugin_null.c
 TESTS = $(patsubst tests/host/%.c,build/%,$(wildcard tests/host/test_*.c))
 
-test: $(TESTS) cli-test $(OSSL_TEST)
+EDU_TEST ?= tests/host/edu_manifest_test.sh
+STAMP_TEST ?= tests/host/stamp_cli_test.sh
+
+test: $(TESTS) cli-test $(OSSL_TEST) $(NEED_OPENSSL)
 	@for t in $(TESTS); do $$t || exit 1; done
+	@out=$$(sh tests/host/gate_status_test.sh) || { echo "$$out"; exit 1; }; echo "$$out" | tail -1
+
+need-openssl:
+	@echo "OpenSSL (pkg-config openssl) is required for the signed-profile and RPC tests; QCEL_SKIP_OPENSSL=1 skips them"; exit 1
 
 # The host-side secpol generator must reproduce the golden fragment from a facts file.
 build/qcel-tune: tools/qcel-tune.c core/tuner.c core/modes_core.c core/sched.c core/validator.c core/cost.c modes/modefile.c tests/target/qnum.h $(wildcard core/*.h modes/*.h)
@@ -28,15 +40,19 @@ build/qcel-casefile: tools/qcel-casefile.c core/casefile.c core/modes_core.c cor
 SIGN_BIN += build/qcel-casefile
 endif
 
+# A failed or mismatching fetch fails these four targets. Only QCEL_SKIP_FETCH=1, a deliberate opt-out, skips them.
 # Asio adapter, tested against a simulated device with the pinned, checksum-verified standalone Asio (needs network once)
 asio-test:
-	@inc=$$(third_party/fetch.sh asio 2>/dev/null) || { echo "asio-test: SKIPPED (Asio could not be fetched and verified; needs network once)"; exit 0; }; \
+	@[ "$(QCEL_SKIP_FETCH)" != 1 ] || { echo "asio-test: SKIPPED (QCEL_SKIP_FETCH=1)"; exit 0; }; \
+	inc=$$(third_party/fetch.sh asio) || exit 1; \
 	mkdir -p build; \
 	g++ -std=c++17 -Wall -Wextra -Werror -O2 -pthread -DASIO_STANDALONE -isystem $$inc -o build/test_asio tests/host/test_asio.cpp && build/test_asio
 
 # ggml backend against ggml's CPU path on a toy model, device emulated in software (pinned, checksum-verified ggml built here once)
 ggml-test:
-	@command -v cmake >/dev/null && command -v ninja >/dev/null && third_party/fetch.sh ggml >/dev/null 2>&1 || { echo "ggml-test: SKIPPED (needs network once, cmake and ninja)"; exit 0; }; \
+	@[ "$(QCEL_SKIP_FETCH)" != 1 ] || { echo "ggml-test: SKIPPED (QCEL_SKIP_FETCH=1)"; exit 0; }; \
+	command -v cmake >/dev/null && command -v ninja >/dev/null || { echo "ggml-test: cmake and ninja are required (QCEL_SKIP_FETCH=1 skips)"; exit 1; }; \
+	third_party/fetch.sh ggml >/dev/null || exit 1; \
 	set -e; sh tests/host/ggml_cache_test.sh; \
 	set -- $$(third_party/build-ggml.sh host | tail -n 1); src=$$1; bld=$$2; mkdir -p build; \
 	g++ -std=c++17 -Wall -Wextra -Werror -O2 -pthread -I$$src/include -I$$src/src -Ilib/ggml -o build/test_ggml tests/host/test_ggml.cpp lib/ggml/qcel_ggml.cpp \
@@ -45,14 +61,18 @@ ggml-test:
 # TFLite delegate against TFLite's reference kernels on a toy int8 network, device emulated in software (pinned TensorFlow tree; its own
 # dependencies are fetched by its build; the first build is long, later ones reuse the cache)
 tflite-test:
-	@command -v cmake >/dev/null && command -v ninja >/dev/null && third_party/fetch.sh tflite >/dev/null 2>&1 || { echo "tflite-test: SKIPPED (needs network once, cmake and ninja)"; exit 0; }; \
+	@[ "$(QCEL_SKIP_FETCH)" != 1 ] || { echo "tflite-test: SKIPPED (QCEL_SKIP_FETCH=1)"; exit 0; }; \
+	command -v cmake >/dev/null && command -v ninja >/dev/null || { echo "tflite-test: cmake and ninja are required (QCEL_SKIP_FETCH=1 skips)"; exit 1; }; \
+	third_party/fetch.sh tflite >/dev/null || exit 1; \
 	set -e; sh tests/host/tflite_lock_test.sh; b=$$(third_party/build-tflite.sh host | tail -n 1); $$b/test_tflite
 
 # ONNX Runtime provider (a plugin library) against ORT's CPU provider on a toy int8 network, device emulated in software. The host ORT is
 # built here from the same pinned source and SHA-256-locked dependencies as the QNX one (first build is long, later ones reuse the cache);
 # no prebuilt ORT or protoc is downloaded.
 ort-test:
-	@command -v cmake >/dev/null && command -v ninja >/dev/null && third_party/fetch.sh ort >/dev/null 2>&1 || { echo "ort-test: SKIPPED (needs network once, cmake and ninja)"; exit 0; }; \
+	@[ "$(QCEL_SKIP_FETCH)" != 1 ] || { echo "ort-test: SKIPPED (QCEL_SKIP_FETCH=1)"; exit 0; }; \
+	command -v cmake >/dev/null && command -v ninja >/dev/null || { echo "ort-test: cmake and ninja are required (QCEL_SKIP_FETCH=1 skips)"; exit 1; }; \
+	third_party/fetch.sh ort >/dev/null || exit 1; \
 	set -e; sh tests/host/ort_lock_test.sh; mkdir -p build; \
 	set -- $$(third_party/build-ort.sh host | tail -n 1); src=$$1; bld=$$2; inc=$$src/include/onnxruntime/core/session; \
 	g++ -std=c++17 -Wall -Wextra -Werror -O2 -fPIC -shared -fvisibility=hidden -I$$inc -o build/libqcel_ort_ep.so lib/ort/qcel_ort_ep.cc; \
@@ -62,8 +82,8 @@ ort-test:
 cli-test: build/qcel-confine-host build/qcel-tune $(SIGN_BIN)
 	@build/qcel-confine-host --secpol tests/host/golden/edu.manifest --facts tests/host/golden/facts_edu.txt | diff - tests/host/golden/secpol_edu.txt
 	@echo "cli: ok (--secpol matches golden)"
-	@sh tests/host/edu_manifest_test.sh build/qcel-confine-host | tail -1
-	@sh tests/host/stamp_cli_test.sh build/qcel-confine-host | tail -1
+	@out=$$(sh $(EDU_TEST) build/qcel-confine-host) || { echo "$$out"; exit 1; }; echo "$$out" | tail -1
+	@out=$$(sh $(STAMP_TEST) build/qcel-confine-host) || { echo "$$out"; exit 1; }; echo "$$out" | tail -1
 	@build/qcel-tune --sim --mode lab --pref cool --contract ctl:ctl_t:50:10000:10000:2000 --clk 1,2,4 --depth 1,4 --max 500000,2000000 --batch-ns 0,5000000 2>build/tune.err | tee build/tune.out | grep -q 'profile."ctl_t"."lab"' && grep -q ' 0 deadline misses' build/tune.err && grep -q 'nothing has been applied' build/tune.err && ! build/qcel-tune --sim --mode lab --clk 0 >/dev/null 2>&1 && ! build/qcel-tune --sim --mode lab --contract ctl:t:50:10000:20000:2000 --clk 1 --depth 1 --max 1 --batch-ns 0 >/dev/null 2>&1
 	@echo "tune-cli: ok (proposal is canonical profile text, zero misses, bad arguments refused)"
 ifeq ($(HAVE_OPENSSL),yes)
@@ -135,4 +155,4 @@ cppcheck:
 clean:
 	rm -rf build
 
-.PHONY: ort-test tflite-test ggml-test asio-test ossl-test ossl-rpc-test cli-test fuzz-long fuzz-smoke sanitize test cppcheck clean
+.PHONY: need-openssl ort-test tflite-test ggml-test asio-test ossl-test ossl-rpc-test cli-test fuzz-long fuzz-smoke sanitize test cppcheck clean
