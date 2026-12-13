@@ -1,11 +1,15 @@
 /*
  * The device's THERMAL interrupt reaches the controller as one pulse per hot/cool edge. Needs the device's
  * thermal model (thermal=on) and the controller role. Heats the device with large jobs, then lets it cool.
- * Waits are bounded only to detect a hang; no check depends on how long they take.
+ * Waits are bounded only to detect a hang, and the bound is far above any legitimate wait; no check depends on how long
+ * a wait takes. The device's model runs on QEMU's clock, so a slow host stretches real time, not model time.
  */
 #include "qtest.h"
 
 static int failures;
+
+/* a hang detector, not an expectation: the cool edge arrives within a fraction of a second of model time */
+#define THERMAL_WAIT_NS 120000000000ull
 
 static void report(const char *name, int ok, const char *detail)
 {
@@ -41,7 +45,7 @@ int main(void)
     if (MsgRegisterEvent(&ev, fd) == -1 || qcel_subscribe(fd, QCEL_SUB_THERMAL, &ev)) { printf("THERMAL setup: FAIL subscribe\n"); return 2; }
 
     /* let an earlier test's heat go first, if any */
-    if (t0.hot) { hot_seen = wait_pulse(chid, 20000000000ull); }
+    if (t0.hot) { hot_seen = wait_pulse(chid, THERMAL_WAIT_NS); }
     qcel_thermal_get(fd, &t0);
     report("starts-cool", !t0.hot, "");
 
@@ -63,10 +67,24 @@ int main(void)
     qcel_thermal_get(fd, &t);
     snprintf(msg, sizeof msg, "after %u large jobs: temperature %u milli-degrees, generation %u", sent, t.temp_mc, t.generation);
     report("hot-edge-pulse", hot_seen && t.hot && t.generation > t0.generation, msg);
+    const qcel_thermal_t at_hot = t; /* kept for the trace line below */
 
     /* idle: the cool edge arrives as exactly one more pulse, and nothing flaps */
-    report("cool-edge-pulse", wait_pulse(chid, 20000000000ull), "");
+    {
+        const int cool = wait_pulse(chid, THERMAL_WAIT_NS);
+        report("cool-edge-pulse", cool, "");
+        if (!cool) { /* what a failure looks like from here: does a read of the device wake the edge up? */
+            qcel_thermal_t d1, d2;
+            memset(&d1, 0, sizeof d1); memset(&d2, 0, sizeof d2);
+            (void)qcel_thermal_get(fd, &d1);
+            const int after = wait_pulse(chid, 2000000000ull);
+            (void)qcel_thermal_get(fd, &d2);
+            printf("THERMAL diag: no cool edge in the bound; first read hot %u temp %u gen %u; pulse within 2 s after that read %d; next read hot %u temp %u gen %u\n",
+                   d1.hot, d1.temp_mc, d1.generation, after, d2.hot, d2.temp_mc, d2.generation);
+        }
+    }
     qcel_thermal_get(fd, &t);
+    printf("THERMAL trace: hot edge seen with temp %u gen %u (pulses seen so far %u); after the cool wait: hot %u temp %u gen %u\n", at_hot.temp_mc, at_hot.generation, pulses, t.hot, t.temp_mc, t.generation);
     snprintf(msg, sizeof msg, "temperature %u milli-degrees", t.temp_mc);
     report("cooled-below-exit-threshold", !t.hot && t.temp_mc <= 50000, msg);
     report("no-extra-pulse-after-cooling", !wait_pulse(chid, 300000000ull), "");
