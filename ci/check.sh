@@ -36,6 +36,9 @@ if command -v qcc >/dev/null 2>&1; then
   if make -s -C packaging CC="qcc -Vgcc_ntox86_64" AR=ntox86_64-ar B="$st/b" DESTDIR="$st/root" install >"$st/log" 2>&1; then
     nm=$(command -v x86_64-pc-nto-qnx8.0.0-nm || echo nm)
     if "$nm" "$st/root/usr/sbin/qcel-server" | grep -q qcel_test_hook; then bad "packaged qcel-server contains test hooks"; fi
+    # the rpc-accel development plug-in (jobs on a host process) must not be in anything that ships
+    if strings "$st/root/usr/sbin/qcel-server" | grep -qi 'rpc-accel\|qcel_rpc\|QRPC'; then bad "packaged qcel-server contains the rpc-accel development plug-in"; fi
+    if "$nm" "$st/root/usr/sbin/qcel-server" | grep -qi 'qcel_rpc\|rpc_link\|rpc_client'; then bad "packaged qcel-server links the rpc-accel development code"; fi
   else
     tail -20 "$st/log"; bad "packaging build failed"
   fi

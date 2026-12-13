@@ -76,6 +76,12 @@ int qcel_dev_reset_fail(struct qcel_dev *d, struct qcel_cqe *out, uint32_t *ctxs
 
 extern const struct qcel_dev_ops qcel_null_ops;
 extern const struct qcel_dev_ops qcel_simnpu_ops;
+#ifdef QCEL_RPC_DEV
+/* The development plug-in that runs jobs on a host process over an authenticated link; never part of a production build. */
+struct qcel_server;
+extern const struct qcel_dev_ops qcel_rpc_ops;
+int qcel_rpc_dev_attach(struct qcel_dev *d, struct qcel_server *s, const char *ip, unsigned port, const uint8_t key[32]);
+#endif
 /* Test hook for the null plugin: queue a completion record exactly as given. */
 int qcel_null_push(struct qcel_dev *d, const struct qcel_cqe *c);
 int qcel_null_dev_init(struct qcel_dev *d, uint32_t ring_size);
