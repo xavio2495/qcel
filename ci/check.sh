@@ -21,6 +21,8 @@ make -s clean >/dev/null
 
 # The Flipper bridge's logic on recorded transcripts (needs Windows PowerShell or pwsh; says so and skips without)
 step "flipper bridge";        tests/host/flipper_bridge_test.sh | grep -E "FAIL|result|skipped"; [ "${PIPESTATUS[0]}" = 0 ] || bad "flipper bridge"
+# The Mac route: bridge script and the relay that re-checks it, including hostile input and the ssh path
+step "flipper mac relay";     tests/host/flipper_mac_test.sh | grep -E "FAIL|result|skipped"; [ "${PIPESTATUS[0]}" = 0 ] || bad "flipper mac relay"
 
 # X3: the golden secpol fragment must compile with the SDP's policy compiler (local only: needs the SDP)
 if command -v secpolcompile >/dev/null 2>&1; then
