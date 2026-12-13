@@ -187,52 +187,107 @@ static int walk_extents(struct qcel_server *s, struct qcel_sbuf *b)
    not consume the handle. Naming the importing client's own pid means a client can only import objects it
    created itself. Residual: a client that shares its shm descriptor with another process lets that other
    process's handles be refused; create the handle in the process that sends the IMPORT. */
+#ifdef QCEL_TEST_HOOKS
+static int hold_active;
+static uint64_t hold_size;   /* the import size to park; 0 when not armed */
+/* Parks the first import of exactly the armed size, in the part of it that holds no server lock, for the tests that show nothing else
+   waits for it. Imports after that one go through. The parked import sleeps in short steps and takes no lock of any kind; the hook
+   state is plain atomics, so arming, asking and releasing never wait for it. */
+static void import_pause(uint64_t size)
+{
+    uint64_t armed = size;
+    if (size && __atomic_compare_exchange_n(&hold_size, &armed, 0, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+        __atomic_store_n(&hold_active, 1, __ATOMIC_SEQ_CST);
+        while (__atomic_load_n(&hold_active, __ATOMIC_SEQ_CST)) usleep(1000);
+    }
+}
+#else
+#define import_pause(size) ((void)(size))
+#endif
+
 int qcel_buf_import(struct qcel_server *s, int slot, int client_pid, uint64_t handle, uint64_t size, uint32_t flags, uint32_t *buf_id)
 {
     struct qcel_ctxrec *c;
     struct qcel_sbuf *b;
+    struct qcel_sbuf *tmp;
+    qcel_ctx_id_t cid;
     void *va;
     uint32_t id;
     int rc = 0, bs, tries;
 
     if (flags != 0 || size == 0 || size % QCEL_PAGE || size > QCEL_BUF_MAX_BYTES) return EINVAL;
+    tmp = calloc(1, sizeof *tmp);   /* the extents are worked out here, outside the lock, and copied in under it */
+    if (!tmp) return ENOMEM;
+
+    /* 1. under the lock: is the client live and within its limits; reserve its share, so the work below cannot race past them */
     pthread_mutex_lock(&s->lock);
     c = ctx_of(s, slot);
-    if (!c || c->closing) { rc = EBADF; goto out; }
-    if (c->killed) { rc = ECANCELED; goto out; }
-    if (c->nbufs >= QCEL_CTX_MAX_BUFS || pid_bufs(s, c->pid) >= QCEL_PID_MAX_BUFS) { rc = EMFILE; goto out; }
-    if (size > s->mf.dma_window || s->imported_bytes > s->mf.dma_window - size) { rc = ENOSPC; goto out; }
+    if (!c || c->closing) { rc = EBADF; goto locked_fail; }
+    if (c->killed) { rc = ECANCELED; goto locked_fail; }
+    if (c->nbufs >= QCEL_CTX_MAX_BUFS || pid_bufs(s, c->pid) >= QCEL_PID_MAX_BUFS) { rc = EMFILE; goto locked_fail; }
+    if (size > s->mf.dma_window || s->imported_bytes > s->mf.dma_window - size) { rc = ENOSPC; goto locked_fail; }
+    cid = c->id;
+    c->nbufs++; s->imported_bytes += size;
+    pthread_mutex_unlock(&s->lock);
 
+    /* 2. unlocked: map the client's memory, pin it and read its physical pages. Every other client's completions and submits go on meanwhile. */
+    import_pause(size);
     va = mmap_handle_pid(NULL, (size_t)size, PROT_READ | PROT_WRITE, MAP_SHARED, (shm_handle_t)handle, (pid_t)client_pid, 0);
-    if (va == MAP_FAILED) { rc = (errno == ESRCH || errno == EPERM || errno == EACCES) ? EPERM : (errno ? errno : EINVAL); goto out; }
+    if (va == MAP_FAILED) { rc = (errno == ESRCH || errno == EPERM || errno == EACCES) ? EPERM : (errno ? errno : EINVAL); goto undo; }
     /* the device will write into these pages: keep them resident for as long as they are imported */
-    if (mlock(va, (size_t)size) != 0) { rc = errno ? errno : EAGAIN; munmap(va, (size_t)size); goto out; }
+    if (mlock(va, (size_t)size) != 0) { rc = errno ? errno : EAGAIN; munmap(va, (size_t)size); goto undo; }
+    tmp->va = va; tmp->len = (size_t)size;
+    if (!walk_extents(s, tmp)) { rc = EFAULT; munlock(va, (size_t)size); munmap(va, (size_t)size); goto undo; }
 
+    /* 3. under the lock again: the client may have closed, or been killed, meanwhile (and its slot reused): look by its id */
+    pthread_mutex_lock(&s->lock);
+    c = ctx_of(s, slot);
+    if (!c || c->closing || c->id != cid) { rc = EBADF; goto relock_fail; }
+    if (c->killed) { rc = ECANCELED; goto relock_fail; }
     for (tries = 0; tries < 8; tries++) { /* ids are never 0 and never in use */
         id = ++s->next_buf_id;
         if (id != 0 && qcel_bufs_slot(&s->bufs, id) < 0) break;
         id = 0;
     }
-    if (id == 0) { rc = EAGAIN; munlock(va, (size_t)size); munmap(va, (size_t)size); goto out; }
-    if (qcel_bufs_add(&s->bufs, id, c->id, size) != QCEL_OK) {
-        rc = ENOSPC; munlock(va, (size_t)size); munmap(va, (size_t)size); goto out;
-    }
+    if (id == 0) { rc = EAGAIN; goto relock_fail; }
+    if (qcel_bufs_add(&s->bufs, id, c->id, size) != QCEL_OK) { rc = ENOSPC; goto relock_fail; }
     bs = qcel_bufs_slot(&s->bufs, id);
     b = &s->sbuf[bs];
-    b->va = va; b->len = (size_t)size; b->refs = 0; b->ctx_slot = slot;
-    if (!walk_extents(s, b) || qcel_hook_map(s, b) != 0) {
+    *b = *tmp;
+    b->refs = 0; b->ctx_slot = slot;
+    if (qcel_hook_map(s, b) != 0) {
         s->bufs.bufs[bs].used = 0;
-        munlock(va, (size_t)size); munmap(va, (size_t)size);
         memset(b, 0, offsetof(struct qcel_sbuf, ext));
         rc = EFAULT;
-        goto out;
+        goto relock_fail;
     }
-    c->nbufs++;
-    s->imported_bytes += size;
-    *buf_id = id;
+    *buf_id = id;   /* the reservation made in step 1 is now the buffer's own count and bytes */
     qcel_log(SLOG2_INFO, "import: buffer %u, %llu bytes in %u extent(s)", id, (unsigned long long)size, b->n_ext);
-out:
     pthread_mutex_unlock(&s->lock);
+    free(tmp);
+    return 0;
+
+locked_fail:
+    pthread_mutex_unlock(&s->lock);
+    free(tmp);
+    return rc;
+
+relock_fail:   /* step 3 refused it: give back the reservation and the mapping */
+    c = ctx_of(s, slot);
+    if (c && c->id == cid && c->nbufs) c->nbufs--;
+    s->imported_bytes -= size;
+    pthread_mutex_unlock(&s->lock);
+    munlock(va, (size_t)size); munmap(va, (size_t)size);
+    free(tmp);
+    return rc;
+
+undo:   /* step 2 failed: nothing was mapped that is still held; give back the reservation */
+    pthread_mutex_lock(&s->lock);
+    c = ctx_of(s, slot);
+    if (c && c->id == cid && c->nbufs) c->nbufs--;
+    s->imported_bytes -= size;
+    pthread_mutex_unlock(&s->lock);
+    free(tmp);
     return rc;
 }
 
@@ -717,6 +772,12 @@ int qcel_test_hook(struct qcel_server *s, int slot, uint32_t kind, uint64_t arg)
 {
     int rc = 0;
     if (kind == QCEL_TEST_KILL_SELF) return qcel_ctx_kill(s, slot);
+    if (kind == QCEL_TEST_IMPORT_HOLD) {
+        if (arg == UINT64_MAX) return __atomic_load_n(&hold_active, __ATOMIC_SEQ_CST) ? 0 : EAGAIN;   /* a question, not an arming */
+        __atomic_store_n(&hold_size, arg, __ATOMIC_SEQ_CST);
+        if (!arg) __atomic_store_n(&hold_active, 0, __ATOMIC_SEQ_CST);
+        return 0;
+    }
     pthread_mutex_lock(&s->lock);
     if (kind >= QCEL_TEST_HANG && kind <= QCEL_TEST_IRQ_STORM) {
         if (!s->dev.ops->inject_fault) rc = ENOTSUP;
