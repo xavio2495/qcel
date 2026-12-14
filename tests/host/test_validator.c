@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
+#include "check.h"
 #define CAP 1000000u
 
 static uint64_t rs = 0x9E3779B97F4A7C15ULL;

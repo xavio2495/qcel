@@ -13,7 +13,7 @@
 #include <random>
 #include <set>
 
-#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); std::exit(1); } } while (0)
+#include "check.h"
 
 // A device that finishes submitted jobs on its own thread, in a shuffled order, raising one event per completion.
 // With drop_events set it loses most events: the adapter's re-poll on every wake-up must still find every job.

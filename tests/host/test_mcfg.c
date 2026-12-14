@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
+#include "check.h"
 
 /* A table with the given entries (base, segment, first bus, last bus), checksum fixed up. */
 static size_t build(uint8_t *t, unsigned n, const uint64_t (*e)[4])

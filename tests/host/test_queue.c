@@ -9,7 +9,7 @@ typedef struct { qcel_qnode n; int in_ref; uint8_t prio; unsigned seq; } job;
 static uint64_t rs = 88172645463325252ULL;
 static unsigned rnd(void) { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; return (unsigned)(rs >> 11); }
 
-#define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
+#include "check.h"
 
 /* Reference: highest prio, then lowest push sequence number. */
 static job *ref_pop(job *j, int remove)
