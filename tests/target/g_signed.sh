@@ -24,22 +24,24 @@ install sp_wrongkey; check gs-wrong-key-refused "! reload && st | grep -q 'signa
 check gs-nothing-recorded-by-refusals "[ ! -e /tmp/profiles.version ]"
 
 install sp_good1; check gs-good-set-loads "reload && st | grep -q 'profile set: version 1 in force (1 profiles)' && [ \"\$(cycles)\" = 400000 ]"
-check gs-version-store-is-root-only "ls -l /tmp/profiles.version | grep -q '^-rw-------' && [ \"\$(cat /tmp/profiles.version)\" = 1 ]"
-check gs-same-version-is-a-rollback "! reload && st | grep -q 'rollback' && [ \"\$(cycles)\" = 400000 ]"
+check gs-version-store-is-root-only "ls -l /tmp/profiles.version | grep -q '^-rw-------' && [ \"\$(cat /tmp/profiles.version | cut -d' ' -f1)\" = 1 ]"
+check gs-identical-set-reloads-unchanged "reload && st | grep -q 'version 1 in force' && [ \"\$(cycles)\" = 400000 ] && [ \"\$(cat /tmp/profiles.version | cut -d' ' -f1)\" = 1 ]"
 install sp_tampered; check gs-bad-set-keeps-the-last-good "! reload && [ \"\$(cycles)\" = 400000 ] && st | grep -q 'version 1 in force; last refusal'"
 install sp_unsigned; check gs-unsigned-keeps-the-last-good "! reload && [ \"\$(cycles)\" = 400000 ]"
 install sp_good3; check gs-newer-set-loads "reload && st | grep -q 'version 3 in force' && [ \"\$(cycles)\" = 500000 ]"
-install sp_good2; check gs-older-set-refused-after-a-newer-one "! reload && st | grep -q 'rollback' && [ \"\$(cycles)\" = 500000 ] && [ \"\$(cat /tmp/profiles.version)\" = 3 ]"
+install sp_good3b; check gs-same-version-other-text-is-a-rollback "! reload && st | grep -q 'rollback' && [ \"\$(cycles)\" = 500000 ]"
+install sp_good2; check gs-older-set-refused-after-a-newer-one "! reload && st | grep -q 'rollback' && [ \"\$(cycles)\" = 500000 ] && [ \"\$(cat /tmp/profiles.version | cut -d' ' -f1)\" = 3 ]"
 check gs-other-uid-cannot-trigger-a-reload "! on -u 1000 ksh -c 'echo \"profiles reload\" > $IN'"
 
 # the version store survives a restart: what was passed stays passed
+install sp_good3
 stopd
 start
-check gs-restart-starts-from-the-signed-set-on-disk "st | grep -q 'profile set: ' "
-install sp_good3; check gs-restart-same-version-refused "! reload && st | grep -q 'rollback' "
+check gs-restart-reloads-the-set-in-force "st | grep -q 'profile set: version 3 in force' && echo lab > $M && [ \"\$(cycles)\" = 500000 ]"
+install sp_good3b; check gs-restart-same-version-other-text-refused "! reload && st | grep -q 'rollback' && [ \"\$(cycles)\" = 500000 ]"
 install sp_good2; check gs-restart-older-version-refused "! reload && st | grep -q 'rollback'"
 install sp_good1; check gs-restart-oldest-version-refused "! reload"
-check gs-store-unchanged-by-refusals "[ \"\$(cat /tmp/profiles.version)\" = 3 ]"
+check gs-store-unchanged-by-refusals "[ \"\$(cat /tmp/profiles.version | cut -d' ' -f1)\" = 3 ]"
 stopd
 
 # a damaged version store stops loading rather than being guessed at (fail closed), and is not repaired silently

@@ -1,6 +1,7 @@
 /* Makes the signed profile sets the on-target daemon test uses, with a throwaway Ed25519 key generated now: the private
    key lives in memory only and is never written. Usage: mksigned DIR. Writes into DIR:
      sp_key.pub     the public key, base64        sp_good1/2/3   versions 1, 2, 3 (400000, 450000, 500000 cycles)
+     sp_good3b      version 3 again with other text (510000 cycles)
      sp_tampered    version 4, body changed after signing        sp_wrongkey   version 9, signed by another key
      sp_unsigned    the body alone */
 #define _POSIX_C_SOURCE 200809L
@@ -96,6 +97,7 @@ int main(int argc, char **argv)
     bl = body_text(400000, body, sizeof body); signed_set(argv[1], "sp_good1", a, body, bl, 1, 0);
     bl = body_text(450000, body, sizeof body); signed_set(argv[1], "sp_good2", a, body, bl, 2, 0);
     bl = body_text(500000, body, sizeof body); signed_set(argv[1], "sp_good3", a, body, bl, 3, 0);
+    bl = body_text(510000, body, sizeof body); signed_set(argv[1], "sp_good3b", a, body, bl, 3, 0);
     bl = body_text(777777, body, sizeof body); signed_set(argv[1], "sp_tampered", a, body, bl, 4, 1);
     bl = body_text(123456, body, sizeof body); signed_set(argv[1], "sp_wrongkey", b, body, bl, 9, 0);
     bl = body_text(222222, body, sizeof body); write_file(argv[1], "sp_unsigned", body, bl);

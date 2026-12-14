@@ -75,3 +75,10 @@ qcel_qnode *qcel_queue_peek(const qcel_queue *q)
     uint8_t p;
     return qcel_queue_peek_prio(q, &p) == 0 ? q->head[p] : NULL;
 }
+
+int qcel_job_before(unsigned band_a, uint8_t prio_a, uint64_t id_a, unsigned band_b, uint8_t prio_b, uint64_t id_b)
+{
+    if (band_a != band_b) return band_a > band_b;
+    if (prio_a != prio_b) return prio_a > prio_b;
+    return id_a < id_b;
+}

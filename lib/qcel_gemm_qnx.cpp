@@ -4,6 +4,7 @@
 #include <unistd.h>
 
 #include <cstring>
+#include <mutex>
 
 #include "include/qcel/qcel.h"
 #include "qcel_gemm_qnx.h"
@@ -14,6 +15,7 @@ struct shared { int fd = -1; int8_t* mem = nullptr; uint32_t id = 0; };
 constexpr size_t kBuf = 1u << 20;
 
 struct state {
+    std::mutex lock;   // the three buffers are shared: one product at a time from copy-in to copy-out
     int fd = -1;
     shared in, wt, out;
 };
@@ -29,6 +31,7 @@ bool make(int dev_fd, shared& s)
 int gemm(void* ctx, uint32_t m, uint32_t n, uint32_t k, const int8_t* in, const int8_t* wt, int8_t* out)
 {
     auto* s = static_cast<state*>(ctx);
+    std::lock_guard<std::mutex> hold(s->lock);
     if (static_cast<size_t>(m) * k > kBuf || static_cast<size_t>(k) * n > kBuf || static_cast<size_t>(m) * n > kBuf) return -1;
     std::memcpy(s->in.mem, in, static_cast<size_t>(m) * k);
     std::memcpy(s->wt.mem, wt, static_cast<size_t>(k) * n);

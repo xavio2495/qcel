@@ -50,6 +50,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         qcel_cfg_of(&want, &mf.mode[c.cur]);
         if (c.cur >= mf.n_modes || c.seq != c.n_switch) abort();
         if (c.cfg.clk_div < 1 || c.cfg.clk_div > 8 || want.clk_div < 1) abort();   /* the believed configuration is always a real one */
+        if (c.cfg.clk_div != want.clk_div || c.cfg.queue_depth != want.queue_depth || c.cfg.max_job_cycles != want.max_job_cycles ||
+            c.cfg.batch_window != want.batch_window) abort();                       /* and it is the mode in force's, in all four fields */
     }
     return 0;
 }

@@ -53,7 +53,7 @@ void qcel_modes_init(struct qcel_server *s)
     s->cfg.clk_div = 1; s->cfg.queue_depth = s->dev.jobs.limit; s->cfg.max_job_cycles = s->mf.max_job_cycles; s->cfg.batch_window_ns = 0;
     s->generation = 1;
     s->next_contract_id = 0;
-    pthread_cond_init(&s->cfgdone, NULL);
+    qcel_cond_init_mono(&s->cfgdone);
     s->secpol = secpol_open(NULL, 0); /* NULL without a policy: client types are then all 0 */
     recompute_blocking(s);
     qcel_alog(s, "kind=start f_hz=%llu overhead=%u depth_max=%u job_max=%llu clk_max=%u", (unsigned long long)s->env.f_hz,
@@ -89,14 +89,16 @@ uint64_t qcel_eff_max_job(struct qcel_server *s, int slot)
 {
     const struct qcel_prof *p = profile_of(s, slot);
     uint64_t v = s->cfg.max_job_cycles;
-    if (p && (p->mask & QCEL_PROF_MAX_JOB) && p->max_job_cycles >= 1) v = p->max_job_cycles > s->env.job_max ? s->env.job_max : p->max_job_cycles;
+    if (p && (p->mask & QCEL_PROF_MAX_JOB) && p->max_job_cycles >= 1 && p->max_job_cycles < v) v = p->max_job_cycles;   /* a profile only tightens the mode's cap */
     return v;
 }
 
 uint64_t qcel_eff_batch_ns(struct qcel_server *s, int slot)
 {
     const struct qcel_prof *p = profile_of(s, slot);
-    return (p && (p->mask & QCEL_PROF_BATCH)) ? p->batch_ns : s->cfg.batch_window_ns;
+    uint64_t v = s->cfg.batch_window_ns;
+    if (p && (p->mask & QCEL_PROF_BATCH) && p->batch_ns < v) v = p->batch_ns;                                            /* likewise the batch window */
+    return v;
 }
 
 int qcel_profile_set_op(struct qcel_server *s, const qcel_profile_t *p)
@@ -105,6 +107,15 @@ int qcel_profile_set_op(struct qcel_server *s, const qcel_profile_t *p)
     int rc = 0;
     if (memchr(p->type, 0, sizeof p->type) == NULL || p->type[0] == '\0' || (p->present_mask & ~15u)) return EINVAL;
     pthread_mutex_lock(&s->lock);
+    if (((p->present_mask & QCEL_PROF_MAX_JOB) && p->max_job_cycles > s->cfg.max_job_cycles) ||
+        ((p->present_mask & QCEL_PROF_BATCH) && p->batch_window_ns > s->cfg.batch_window_ns)) {
+        /* admission counted on the mode's job size and batch window: a profile may only lower them */
+        qcel_log(SLOG2_WARNING, "profile %.47s refused: it loosens the mode's limits (job %llu > %llu or batch %llu > %llu)", p->type,
+                 (unsigned long long)p->max_job_cycles, (unsigned long long)s->cfg.max_job_cycles,
+                 (unsigned long long)p->batch_window_ns, (unsigned long long)s->cfg.batch_window_ns);
+        pthread_mutex_unlock(&s->lock);
+        return EINVAL;
+    }
     for (i = 0; i < QCEL_MAX_PROFILES; i++) {
         if (s->profiles[i].used && !strcmp(s->profiles[i].type, p->type)) { slot = i; break; }
         if (!s->profiles[i].used && slot == QCEL_MAX_PROFILES) slot = i;
@@ -157,6 +168,9 @@ static int cfg_in_range(const struct qcel_server *s, const qcel_cfg *c)
            c->max_job_cycles >= 1 && c->max_job_cycles <= s->env.job_max && c->batch_window_ns <= 10000000000ull;
 }
 
+static unsigned gather(const struct qcel_server *s, qcel_contract_def *out);
+void qcel_at_risk_locked(struct qcel_server *s, const char *text);
+
 int qcel_cfg_request(struct qcel_server *s, const qcel_cfg *want, qcel_config_t *now)
 {
     struct timespec ts;
@@ -165,9 +179,21 @@ int qcel_cfg_request(struct qcel_server *s, const qcel_cfg *want, qcel_config_t 
     if (!cfg_in_range(s, want)) { rc = EINVAL; goto out; }
     if (s->has_pending) { rc = EBUSY; goto out; }
     if (!memcmp(want, &s->cfg, sizeof *want)) goto out; /* nothing to change */
+    {   /* a forced change (thermal, power) cannot be refused, but one that breaks a contract is never silent: it is logged and
+           raised as at-risk, and a contract registered while it waits is checked against it (qcel_contract_op) */
+        qcel_contract_def arr[QCEL_MAX_CONTRACTS];
+        qcel_admit_why w;
+        unsigned n = gather(s, arr);
+        if (qcel_admit_check(&s->env, arr, n, want, &w) != QCEL_OK) {
+            char t[100], m[160];
+            qcel_alog_text(w.text, t, sizeof t);
+            snprintf(m, sizeof m, "configuration applied without admission: %.80s", t);
+            qcel_at_risk_locked(s, m);
+        }
+    }
     s->pending_cfg = *want; s->has_pending = 1; s->cfg_rc = 0;
     pthread_cond_signal(&s->kick);
-    clock_gettime(CLOCK_REALTIME, &ts);
+    clock_gettime(CLOCK_MONOTONIC, &ts);
     ts.tv_sec += 10; /* liveness bound only: a configuration applies when the device is between jobs */
     while (s->has_pending) {
         if (pthread_cond_timedwait(&s->cfgdone, &s->lock, &ts) != 0) { s->has_pending = 0; rc = EBUSY; break; }
@@ -244,6 +270,18 @@ int qcel_admit_cfg(struct qcel_server *s, const qcel_cfg *cand, qcel_admit_t *ou
     return rc == QCEL_E_INVAL ? EINVAL : 0;
 }
 
+/* The name goes into the admission log that qcel-casefile parses: one word of safe characters, and numbers that fit a log line. */
+static int contract_ok(const qcel_contract_t *c)
+{
+    size_t i, n = strnlen(c->name, sizeof c->name);
+    if (n == 0 || n >= sizeof c->name) return 0;
+    for (i = 0; i < n; i++) {
+        char ch = c->name[i];
+        if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '.' || ch == '-')) return 0;
+    }
+    return c->period_ns <= 3600ull * 1000000000ull && c->wcet_cycles <= 1000000000000ull;   /* an hour; 10^12 cycles */
+}
+
 int qcel_contract_op(struct qcel_server *s, int slot, int prio, qcel_contract_t *c)
 {
     unsigned i, mine = 0, free_i = QCEL_MAX_CONTRACTS;
@@ -260,8 +298,7 @@ int qcel_contract_op(struct qcel_server *s, int slot, int prio, qcel_contract_t 
         c->result = 0;
         goto out;
     }
-    if (c->period_ns == 0 || c->deadline_ns == 0 || c->deadline_ns > c->period_ns || c->wcet_cycles == 0 ||
-        memchr(c->name, 0, sizeof c->name) == NULL || c->name[0] == '\0') { rc = EINVAL; goto out; }
+    if (c->period_ns == 0 || c->deadline_ns == 0 || c->deadline_ns > c->period_ns || c->wcet_cycles == 0 || !contract_ok(c)) { rc = EINVAL; goto out; }
     for (i = 0; i < QCEL_MAX_CONTRACTS; i++) {
         if (!s->contracts[i].used) { if (free_i == QCEL_MAX_CONTRACTS) free_i = i; }
         else if (s->contracts[i].ctx_slot == slot) mine++;
@@ -276,7 +313,9 @@ int qcel_contract_op(struct qcel_server *s, int slot, int prio, qcel_contract_t 
         memcpy(nc->name, c->name, sizeof nc->name);
         nc->prio = (uint32_t)(prio < 0 ? 0 : prio);
         nc->period_ns = c->period_ns; nc->deadline_ns = c->deadline_ns; nc->wcet_cycles = c->wcet_cycles;
-        if (qcel_admit_check(&s->env, arr, n + 1, &s->cfg, &w) != QCEL_OK) {
+        /* the new contract must hold under the configuration in force and, while a change waits to apply, under that one too */
+        if (qcel_admit_check(&s->env, arr, n + 1, &s->cfg, &w) != QCEL_OK ||
+            (s->has_pending && qcel_admit_check(&s->env, arr, n + 1, &s->pending_cfg, &w) != QCEL_OK)) {
             char t[160];
             c->result = EBUSY; c->contract_id = 0;
             copy_why(c->why, sizeof c->why, &w);
@@ -340,15 +379,21 @@ void qcel_subs_drop_ctx(struct qcel_server *s, int slot)
     for (i = 0; i < QCEL_MAX_SUBS; i++) if (s->subs[i].used && s->subs[i].ctx_slot == slot) s->subs[i].used = 0;
 }
 
-int qcel_at_risk_raise(struct qcel_server *s, const char *text)
+/* Lock held. */
+void qcel_at_risk_locked(struct qcel_server *s, const char *text)
 {
-    pthread_mutex_lock(&s->lock);
     qcel_log(SLOG2_WARNING, "deadline at risk: %.95s", text);
     {   char t[100];
         qcel_alog_text(text, t, sizeof t);
         qcel_alog(s, "kind=at_risk text=\"%s\"", t);
     }
     qcel_deliver_kind(s, QCEL_SUB_AT_RISK);
+}
+
+int qcel_at_risk_raise(struct qcel_server *s, const char *text)
+{
+    pthread_mutex_lock(&s->lock);
+    qcel_at_risk_locked(s, text);
     pthread_mutex_unlock(&s->lock);
     return 0;
 }

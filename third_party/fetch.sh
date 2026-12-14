@@ -9,6 +9,7 @@
 # It is header-only; qcel's adapter in lib/asio only includes it, and the licence travels with the downloaded tree.
 # ggml 1.2.0, MIT licence (copyright the ggml authors); built from source as a static library, never vendored. The pin is trust-on-first-use:
 # the checksum was taken from GitHub's tag archive when first fetched, so it guards against later change, not against a bad first download.
+# Exit status: 0 verified, 2 usage, 3 the download does not match its pinned SHA-256 (never a reason to skip a test), 4 it could not be downloaded.
 set -euo pipefail
 what=${1:-}
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -53,8 +54,8 @@ out=$inc; case "$what" in ggml|tflite|ort) out=$dest/$name;; esac
 if [ -e "$inc/asio.hpp" -o -e "$inc" ] && [ -f "$dest/$name/.verified" ]; then echo "$out"; exit 0; fi
 mkdir -p "$dest"
 tmp=$(mktemp -d "$dest/.fetch.XXXXXX"); trap 'rm -rf "$tmp"' EXIT
-curl -fsSL --retry 2 --max-time 300 -o "$tmp/src.tar.gz" "$url"
-echo "$sha  $tmp/src.tar.gz" | sha256sum -c - >&2 || { echo "fetch.sh: checksum mismatch for $name: refusing to use it" >&2; exit 1; }
+curl -fsSL --retry 2 --max-time 300 -o "$tmp/src.tar.gz" "$url" || { echo "fetch.sh: cannot download $name" >&2; exit 4; }
+echo "$sha  $tmp/src.tar.gz" | sha256sum -c - >&2 || { echo "fetch.sh: checksum mismatch for $name: refusing to use it" >&2; exit 3; }
 mkdir -p "$tmp/x"
 tar -C "$tmp/x" -xzf "$tmp/src.tar.gz"
 rm -rf "${dest:?}/$name"

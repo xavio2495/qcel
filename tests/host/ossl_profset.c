@@ -131,10 +131,20 @@ int main(void)
     {   struct stat st; CHECK(stat(vpath, &st) == 0 && (st.st_mode & 0777) == 0600 && st.st_uid == geteuid()); }
     printf("# %s\n", why);
 
-    /* rollback: the same version, and any lower one, with a perfectly good signature */
-    CHECK(load(&v) == QCEL_PS_E_ROLLBACK && strstr(why, "rollback") && stored() == 1);
+    /* a restart loads the same file again: the very set that was recorded is accepted and the store is not rewritten */
+    {   struct stat s1, s2;
+        CHECK(stat(vpath, &s1) == 0);
+        CHECK(load(&v) == QCEL_PS_OK && v == 1 && stored() == 1 && live.profile[0].max_job_cycles == 1000);
+        CHECK(stat(vpath, &s2) == 0 && s1.st_ino == s2.st_ino && s1.st_mtime == s2.st_mtime);
+    }
+    /* rollback: the same version with other text, and any lower version, with a perfectly good signature */
     put_set(&a, body_for(1), 1);
-    CHECK(load(&v) == QCEL_PS_E_ROLLBACK && stored() == 1);
+    CHECK(load(&v) == QCEL_PS_E_ROLLBACK && strstr(why, "rollback") && stored() == 1);
+    /* a store that holds a version only (no digest) cannot vouch for the same version */
+    put_set(&a, body_for(0), 1);
+    CHECK(qcel_ps_store_version(vpath, 1) == 0);
+    CHECK(load(&v) == QCEL_PS_E_ROLLBACK);
+    CHECK(qcel_ps_store_version(vpath, 1) == 0);
     put_set(&a, body_for(2), 5);
     CHECK(load(&v) == QCEL_PS_OK && v == 5 && live.profile[0].max_job_cycles == 1002 && stored() == 5);
     put_set(&a, body_for(3), 4);

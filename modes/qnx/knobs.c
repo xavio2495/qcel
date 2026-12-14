@@ -11,10 +11,37 @@
 #include <sched.h>
 #include <sys/neutrino.h>
 #include <sys/procfs.h>
+#include <devctl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #define MAX_PIDS 8
+#define MAX_TIDS 64
+
+/* The thread ids of a process, from its /proc/<pid>/as (each TIDSTATUS returns the first thread at or above the id asked for).
+   Never fewer than thread 1: if the list cannot be read, the main thread is still changed. */
+static unsigned thread_ids(pid_t pid, int *tids, unsigned max)
+{
+    char path[48];
+    unsigned n = 0;
+    int fd, next = 1;
+
+    snprintf(path, sizeof path, "/proc/%d/as", (int)pid);
+    fd = open(path, O_RDONLY);
+    if (fd >= 0) {
+        while (n < max) {
+            procfs_status st;
+            memset(&st, 0, sizeof st);
+            st.tid = (pthread_t)next;
+            if (devctl(fd, DCMD_PROC_TIDSTATUS, &st, sizeof st, NULL) != 0 || (int)st.tid < next) break;
+            tids[n++] = (int)st.tid;
+            next = (int)st.tid + 1;
+        }
+        close(fd);
+    }
+    if (n == 0) tids[n++] = 1;
+    return n;
+}
 
 static void note(qcel_knob_report *r, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static void note(qcel_knob_report *r, const char *fmt, ...)
@@ -99,6 +126,8 @@ static void apply_one(const qcel_md_sched *s, qcel_knob_report *rep)
     }
     for (i = 0; i < n; i++) {
         struct sched_param sp;
+        int tids[MAX_TIDS];
+        unsigned t, nt = thread_ids(pids[i], tids, MAX_TIDS);
         memset(&sp, 0, sizeof sp);
         if (s->sporadic) {
             sp.sched_priority = s->prio;
@@ -106,14 +135,16 @@ static void apply_one(const qcel_md_sched *s, qcel_knob_report *rep)
             sp.sched_ss_max_repl = 4;
             ns_to_ts(s->period, &sp.sched_ss_repl_period);
             ns_to_ts(s->budget, &sp.sched_ss_init_budget);
-            if (SchedSet(pids[i], 1, SCHED_SPORADIC, &sp) == -1) e_spor = errno; else ok_spor++;
         } else {
             sp.sched_priority = s->prio;
-            if (SchedSet(pids[i], 1, SCHED_RR, &sp) == -1) e_prio = errno; else ok_prio++;
         }
-        if (s->runmask) {
-            /* measured: another process's runmask cannot be changed, even by root */
-            if (ThreadCtlExt(pids[i], 1, _NTO_TCTL_RUNMASK, (void *)(uintptr_t)s->runmask) == -1) e_mask = errno; else ok_mask++;
+        for (t = 0; t < nt; t++) {   /* every thread of the process, not only the first */
+            if (s->sporadic) { if (SchedSet(pids[i], tids[t], SCHED_SPORADIC, &sp) == -1) e_spor = errno; else ok_spor++; }
+            else if (SchedSet(pids[i], tids[t], SCHED_RR, &sp) == -1) e_prio = errno; else ok_prio++;
+            if (s->runmask) {
+                /* measured: another process's runmask cannot be changed, even by root */
+                if (ThreadCtlExt(pids[i], tids[t], _NTO_TCTL_RUNMASK, (void *)(uintptr_t)s->runmask) == -1) e_mask = errno; else ok_mask++;
+            }
         }
     }
     snprintf(pc, sizeof pc, "%u process%s", n, n == 1 ? "" : "es");

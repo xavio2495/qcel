@@ -121,6 +121,21 @@ int main(int argc, char **argv)
     cfg = cur.cfg; cfg.queue_depth = 5;
     report("above-manifest-ceiling-refused", qcel_config_set(fd, &cfg, &now) == EINVAL, "");
 
+    /* a profile may only tighten: the mode's job size and batch window are the ceiling admission counted on */
+    {
+        qcel_profile_t pr;
+        memset(&pr, 0, sizeof pr); strcpy(pr.type, "tight_t");
+        pr.present_mask = QCEL_PROF_MAX_JOB; pr.max_job_cycles = cur.cfg.max_job_cycles + 1;
+        report("profile-above-the-mode-job-size-refused", qcel_profile_set(fd, &pr) == EINVAL, "");
+        pr.present_mask = QCEL_PROF_BATCH; pr.max_job_cycles = 0; pr.batch_window_ns = cur.cfg.batch_window_ns + 1;
+        report("profile-above-the-mode-batch-window-refused", qcel_profile_set(fd, &pr) == EINVAL, "");
+        pr.present_mask = QCEL_PROF_MAX_JOB | QCEL_PROF_BATCH; pr.max_job_cycles = cur.cfg.max_job_cycles; pr.batch_window_ns = cur.cfg.batch_window_ns;
+        report("profile-equal-to-the-mode-accepted", qcel_profile_set(fd, &pr) == 0, "");
+        pr.present_mask = QCEL_PROF_MAX_JOB; pr.max_job_cycles = cur.cfg.max_job_cycles / 2;
+        report("profile-below-the-mode-accepted", qcel_profile_set(fd, &pr) == 0, "");
+        report("profiles-cleared", qcel_profile_clear(fd) == 0, "");
+    }
+
     /* restore the wide configuration for the rest */
     cfg = cur.cfg; cfg.queue_depth = 4; cfg.max_job_cycles = 2000000; cfg.clk_div = 1;
     report("restore", qcel_config_set(fd, &cfg, &cur) == 0, "");
@@ -198,6 +213,23 @@ int main(int argc, char **argv)
         memset(&c1, 0, sizeof c1); strcpy(c1.name, "ctl-loop"); c1.period_ns = c1.deadline_ns = 10000000ull; c1.wcet_cycles = 2000;
         rc = qcel_contract(fd, &c1);
         report("contract-registered", rc == 0 && c1.result == 0 && c1.contract_id != 0, "");
+        {   /* the name is written into the admission log that qcel-casefile parses: nothing but [A-Za-z0-9_.-] */
+            static const char *const bad[] = { "a b", "a\"b", "a=b", "a\nb", "a,b", "ctl loop", "\x01" };
+            unsigned k, refused = 0;
+            qcel_contract_t t;
+            for (k = 0; k < sizeof bad / sizeof bad[0]; k++) {
+                memset(&t, 0, sizeof t); strcpy(t.name, bad[k]); t.period_ns = t.deadline_ns = 10000000ull; t.wcet_cycles = 2000;
+                if (qcel_contract(fd, &t) == EINVAL) refused++;
+            }
+            snprintf(msg, sizeof msg, "%u of %u refused", refused, (unsigned)(sizeof bad / sizeof bad[0]));
+            report("contract-names-outside-the-safe-set-refused", refused == sizeof bad / sizeof bad[0], msg);
+            memset(&t, 0, sizeof t); strcpy(t.name, "A_b-c.9"); t.period_ns = t.deadline_ns = 10000000ull; t.wcet_cycles = 2000;
+            rc = qcel_contract(fd, &t);
+            report("contract-name-in-the-safe-set-accepted", rc == 0 && t.result == 0, "");
+            t.flags = 1; (void)qcel_contract(fd, &t);
+            memset(&t, 0, sizeof t); strcpy(t.name, "huge"); t.period_ns = t.deadline_ns = 3601ull * 1000000000ull; t.wcet_cycles = 2000;
+            report("absurd-period-refused", qcel_contract(fd, &t) == EINVAL, "");
+        }
         memset(&hopeless, 0, sizeof hopeless); strcpy(hopeless.name, "too-tight"); hopeless.period_ns = hopeless.deadline_ns = 1000000ull; hopeless.wcet_cycles = 1000;
         rc = qcel_contract(fd, &hopeless);
         snprintf(msg, sizeof msg, "%.100s", hopeless.why);
@@ -259,6 +291,27 @@ int main(int argc, char **argv)
         close(fd3);
     }
 
+    /* a forced change that breaks a held contract is applied, logged, and raised as at-risk (once) */
+    {
+        qcel_contract_t hold;
+        qcel_cfg wide;
+        unsigned n;
+        uint32_t r1;
+        int chid2;
+        memset(&hold, 0, sizeof hold); strcpy(hold.name, "forced-holder"); hold.period_ns = hold.deadline_ns = 10000000ull; hold.wcet_cycles = 2000;
+        report("forced-holder-contract", qcel_contract(fd, &hold) == 0 && hold.result == 0, "");
+        if (pulse_setup(fd, QCEL_SUB_AT_RISK, &chid2, &r1) || r1 != 0) { printf("M8 setup: subscribe\n"); return 2; }
+        (void)drain_pulses(chid2, 100000000ull, 100000000ull);
+        wide = cur.cfg; wide.batch_window_ns = 300000000ull;
+        report("forced-change-applied", qcel_config_set(fd, &wide, &now) == 0 && now.cfg.batch_window_ns == wide.batch_window_ns, "");
+        n = drain_pulses(chid2, 2000000000ull, 200000000ull);
+        snprintf(msg, sizeof msg, "%u at-risk pulses", n);
+        report("forced-change-breaking-a-contract-raises-at-risk", n == 1, msg);
+        hold.flags = 1;
+        (void)qcel_contract(fd, &hold);
+        report("config-restored-after-forced", qcel_config_set(fd, &cur.cfg, &now) == 0, "");
+    }
+
     /* subscriptions: one pulse per event */
     {
         qcel_cfg c2;
@@ -290,8 +343,10 @@ int main(int argc, char **argv)
         int last = 0;
         memset(&p, 0, sizeof p);
         p.present_mask = QCEL_PROF_MAX_JOB; p.max_job_cycles = 1000;
-        for (i = 0; i < 9; i++) { snprintf(p.type, sizeof p.type, "type_%u", i); last = qcel_profile_set(fd, &p); }
-        report("ninth-profile-refused", last == ENOSPC, "");
+        for (i = 0; i < 32; i++) { snprintf(p.type, sizeof p.type, "type_%u", i); last = qcel_profile_set(fd, &p); }
+        report("thirty-two-profiles-accepted-like-a-signed-set", last == 0, "");
+        snprintf(p.type, sizeof p.type, "type_32");
+        report("thirty-third-profile-refused", qcel_profile_set(fd, &p) == ENOSPC, "");
         report("profiles-cleared", qcel_profile_clear(fd) == 0, "");
         strcpy(p.type, "type_x");
         report("profile-accepted-after-clear", qcel_profile_set(fd, &p) == 0, "");

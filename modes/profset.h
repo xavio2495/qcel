@@ -6,7 +6,7 @@
 #include "modefile.h"
 
 /* Loading a signed profile set. The daemon accepts profiles from no other place: the file must carry a valid Ed25519
-   signature by the integrator's key (core/signed_profiles.h), must have a version greater than the last one accepted,
+   signature by the integrator's key (core/signed_profiles.h), must have a version greater than the last one accepted (or the very set that was accepted, so a restart reloads it),
    and may hold nothing but [profile] tables. Anything else is refused with a reason that names which of these failed,
    and the caller keeps running the set it already had. The files are hostile input. */
 
@@ -28,6 +28,8 @@ typedef int (*qcel_verify_fn)(const uint8_t pub[32], const uint8_t *msg, size_t 
 /* The last accepted version from a store file; 0 when the file does not exist. The file must be owned by the caller,
    mode 0600, plain decimal. Returns 0 or QCEL_PS_E_STATE. */
 int qcel_ps_last_version(const char *path, uint64_t *version);
+/* The same, and the signature of the set that was recorded (its digest); *has_digest is 0 for a store that holds a version only. */
+int qcel_ps_last_state(const char *path, uint64_t *version, uint8_t digest[64], int *has_digest);
 /* Writes the version: to a temporary file next to it, synced, then renamed over it, mode 0600. */
 int qcel_ps_store_version(const char *path, uint64_t version);
 
