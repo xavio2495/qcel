@@ -55,6 +55,34 @@ int main(void)
     CHECK(qcel_validate_submit(&t, 10, &s, NULL, 1, &est) == QCEL_E_INVAL);
     CHECK(qcel_validate_submit(&t, 10, &s, &p, 1, NULL) == QCEL_E_INVAL);
     s.op = QCEL_OP_GEMM;
+    /* context ids are 64 bits: forced across the 32-bit boundary no id repeats, and an id that only shares its low half with a live
+       client's is a stranger to the validator */
+    {
+        qcel_ctx_id_t counter = 0, id, first, prev, alias;
+        qcel_bufs w;
+        qcel_subreq g = { QCEL_OP_GEMM, { 1, 0, 24 }, { 2, 0, 30 }, { 3, 0, 20 }, { 4, 5, 6, 0, 0, 0 } };
+        int k;
+        CHECK(sizeof(qcel_ctx_id_t) == 8);
+        first = qcel_ctx_id_next(&counter);
+        CHECK(first == 1);
+        counter = (qcel_ctx_id_t)UINT32_MAX - 2;                 /* three before the old 32-bit wrap */
+        prev = counter;
+        for (k = 0; k < 8; k++) {
+            id = qcel_ctx_id_next(&counter);
+            CHECK(id == prev + 1 && id != 0 && id != first);
+            prev = id;
+        }
+        CHECK(prev > UINT32_MAX);
+        alias = first + ((qcel_ctx_id_t)1 << 32);                /* what a wrapped 32-bit counter would have given a new client */
+        CHECK(alias != first && (uint32_t)alias == (uint32_t)first);
+        qcel_bufs_init(&w);
+        CHECK(qcel_bufs_add(&w, 1, first, 100) == 0 && qcel_bufs_add(&w, 2, first, 100) == 0 && qcel_bufs_add(&w, 3, first, 100) == 0);
+        CHECK(qcel_validate_submit(&w, first, &g, &p, CAP, &est) == QCEL_OK);
+        CHECK(qcel_validate_submit(&w, alias, &g, &p, CAP, &est) == QCEL_E_PERM);
+        counter = UINT64_MAX;
+        CHECK(qcel_ctx_id_next(&counter) == 0 && counter == UINT64_MAX);   /* used up: refuses, never wraps onto a live id */
+        CHECK(qcel_ctx_id_next(NULL) == 0);
+    }
     /* device limits: 0 = unknown = unchecked */
     {
         qcel_cost_params q = p;

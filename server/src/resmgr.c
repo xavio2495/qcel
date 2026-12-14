@@ -53,8 +53,7 @@ static iofunc_ocb_t *ocb_calloc(resmgr_context_t *ctp, iofunc_attr_t *attr)
     qcel_ocb *o = calloc(1, sizeof *o);
     (void)attr;
     if (!o) return NULL;
-    if (qcel_ctx_open(srv, &o->slot) != 0) { free(o); return NULL; }
-    qcel_ctx_set_pid(srv, o->slot, ctp->info.pid);
+    if (qcel_ctx_open(srv, ctp->info.pid, &o->slot) != 0) { free(o); return NULL; }
     return &o->base;
 }
 
@@ -63,6 +62,31 @@ static void ocb_free(iofunc_ocb_t *ocb)
     qcel_ocb *o = (qcel_ocb *)ocb;
     qcel_ctx_close(srv, o->slot); /* cancels queued jobs; buffers on the device are freed after they finish */
     free(o);
+}
+
+/* A client blocked in WAIT was signalled or its TimerTimeout fired. The default would leave the server holding a rcvid that no longer
+   waits: clear it, and answer the blocked call so it returns at once. */
+#ifdef QCEL_TEST_HOOKS
+/* The framework locks the attribute before every handler and unlocks it after: this unlock_ocb does the same and counts the unlocks that fail,
+   which is what a handler leaving the lock in the wrong state would cause. */
+static int attr_unlock_errors;
+static int unlock_ocb_checked(resmgr_context_t *ctp, void *reserved, void *vocb)
+{
+    iofunc_ocb_t *ocb = vocb;
+    (void)ctp; (void)reserved;
+    if (iofunc_attr_unlock(ocb->attr) != EOK) __atomic_add_fetch(&attr_unlock_errors, 1, __ATOMIC_SEQ_CST);
+    return EOK;
+}
+#endif
+
+static int do_unblock(resmgr_context_t *ctp, io_pulse_t *msg, RESMGR_OCB_T *ocb)
+{
+    (void)msg;
+    (void)qcel_job_unblock(srv, ((qcel_ocb *)ocb)->slot, ctp->rcvid);   /* a WAIT: forget the waiter */
+    /* Whatever the client is blocked in, it is answered at once: nothing else would, and a client blocked in a slow call (an IMPORT in
+       progress, say) must stay killable. (iofunc_unblock_default answers nothing here and leaves the client blocked.) A pulse for a client
+       that has meanwhile been answered finds no rcvid to reply to and does nothing. */
+    return _RESMGR_ERRNO(EINTR);
 }
 
 /* Largest payload any command can carry, for the local copy. */
@@ -89,18 +113,15 @@ static void fill_hdr(qcel_hdr *h, size_t size)
     h->abi_major = QCEL_ABI_MAJOR; h->abi_minor = QCEL_ABI_MINOR; h->size = (uint32_t)size;
 }
 
-static int do_devctl(resmgr_context_t *ctp, io_devctl_t *msg, void *vocb)
+static int devctl_body(resmgr_context_t *ctp, io_devctl_t *msg, void *vocb)
 {
-    iofunc_ocb_t *ocb = vocb;
     int slot = ((qcel_ocb *)vocb)->slot;
-    int status = iofunc_devctl_default(ctp, msg, ocb);
     void *data = _DEVCTL_DATA(msg->i);
     union payload m;
     struct qcel_devctl_in in;
     struct qcel_devctl_out dec;
     size_t size;
     int rc, v;
-    if (status != _RESMGR_DEFAULT) return status;
 
     /* every size and length here came from the client; the pure decoder decides whether to go on */
     in.dcmd = msg->i.dcmd;
@@ -227,7 +248,8 @@ static int do_devctl(resmgr_context_t *ctp, io_devctl_t *msg, void *vocb)
         break;
 #ifdef QCEL_TEST_HOOKS
     case QCEL_CMD_TEST:
-        rc = qcel_test_hook(srv, slot, m.test.kind, m.test.arg);
+        if (m.test.kind == QCEL_TEST_ATTR_UNLOCK_CHECK) rc = __atomic_load_n(&attr_unlock_errors, __ATOMIC_SEQ_CST) ? EIO : 0;
+        else rc = qcel_test_hook(srv, slot, m.test.kind, m.test.arg);
         if (rc) return rc;
         break;
 #endif
@@ -240,6 +262,21 @@ static int do_devctl(resmgr_context_t *ctp, io_devctl_t *msg, void *vocb)
         return reply(ctp, msg, 0);
     memcpy(data, &m, size);
     return reply(ctp, msg, size);
+}
+
+/* The framework locks the attribute before every handler and unlocks it after (lock_ocb, unlock_ocb), so a slow devctl would make every
+   client's devctl wait for it. The server keeps its own lock for its own state, so the attribute lock is released for the length of the
+   work and taken again before returning, which is what the framework expects of a handler that lets it go. */
+static int do_devctl(resmgr_context_t *ctp, io_devctl_t *msg, void *vocb)
+{
+    iofunc_ocb_t *ocb = vocb;
+    int status = iofunc_devctl_default(ctp, msg, ocb);
+    int r;
+    if (status != _RESMGR_DEFAULT) return status;
+    iofunc_attr_unlock(ocb->attr);
+    r = devctl_body(ctp, msg, vocb);
+    iofunc_attr_lock(ocb->attr);
+    return r;
 }
 
 int qcel_resmgr_run(struct qcel_server *s, const char *path)
@@ -266,6 +303,10 @@ int qcel_resmgr_run(struct qcel_server *s, const char *path)
     ra.msg_max_size = MSG_MAX;
     iofunc_func_init(_RESMGR_CONNECT_NFUNCS, &cf, _RESMGR_IO_NFUNCS, &io);
     io.devctl = do_devctl;
+    io.unblock = do_unblock;
+#ifdef QCEL_TEST_HOOKS
+    io.unlock_ocb = unlock_ocb_checked;
+#endif
     iofunc_attr_init(&attr, S_IFCHR | s->mf.mode, NULL, NULL);
     attr.uid = 0;
     attr.gid = s->mf.gid;

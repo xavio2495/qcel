@@ -18,6 +18,12 @@ static int find_idx(const qcel_bufs *t, uint32_t id)
 
 int qcel_bufs_slot(const qcel_bufs *t, uint32_t id) { return t ? find_idx(t, id) : -1; }
 
+qcel_ctx_id_t qcel_ctx_id_next(qcel_ctx_id_t *counter)
+{
+    if (!counter || *counter == UINT64_MAX) return 0;
+    return ++*counter;
+}
+
 static const qcel_buf *find(const qcel_bufs *t, uint32_t id)
 {
     int i = find_idx(t, id);

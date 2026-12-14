@@ -6,7 +6,7 @@
  *   qcel-confine --plan <manifest>                   print the plan for the live device (QNX target)
  *   qcel-confine --secpol <manifest> --facts <file> [--stamp <out>]
  *                                                    print the secpol fragment (any host); --stamp also writes the facts stamp
- *   qcel-confine --write-stamp <manifest> <out>        write the stamp of the device's LIVE facts (QNX target)
+ *   qcel-confine --write-stamp <manifest> <out>      test builds only (-DQCEL_TEST_HOOKS): write the stamp of the device's LIVE facts
  *   qcel-confine --verify-stamp <manifest> --facts <file> <stamp>
  *                                                    check a stamp against facts (any host): exit 0, or 125 with the reason
  * A manifest that names a security type must also name a stamp ([security] stamp), and is launched only if the device's live facts
@@ -215,6 +215,9 @@ int main(int argc, char **argv)
         return check_stamp(&m, &p, argv[5]);
     }
 #ifdef __QNXNTO__
+#ifdef QCEL_TEST_HOOKS
+    /* Not in a shipped launcher: with it, one command would turn a launcher's refusal (the device's vectors moved since the policy was
+       generated) into a pass while the compiled policy still holds the old numbers. Stamps are made on the build host, from the facts. */
     if (argc == 4 && !strcmp(argv[1], "--write-stamp")) {
         static char st[QCEL_STAMP_MAX + 1];
         int sn;
@@ -226,6 +229,7 @@ int main(int argc, char **argv)
         }
         return 0;
     }
+#endif
     if (argc == 3 && !strcmp(argv[1], "--plan")) {
         int bad;
         if (load_manifest(argv[2], &m) || qcel_resolve_facts(&m, &f)) return 2;
@@ -236,7 +240,7 @@ int main(int argc, char **argv)
     if (argc >= 4 && strcmp(argv[2], "--") == 0 && argv[1][0] != '-') {
         if (load_manifest(argv[1], &m) || qcel_resolve_facts(&m, &f) || make_plan(&m, &f, &p)) return QCEL_LAUNCH_FAILED;
         if (preflight(&m, &p)) return QCEL_LAUNCH_FAILED;
-        return qcel_launch(&p, &argv[3]);
+        return qcel_launch(&p, m.secpol_type, &argv[3]);
     }
 #else
     (void)print_plan;
@@ -244,7 +248,6 @@ int main(int argc, char **argv)
     fprintf(stderr, "usage: qcel-confine <manifest> -- <driver> [args...]\n"
                     "       qcel-confine --plan <manifest>\n"
                     "       qcel-confine --secpol <manifest> --facts <file> [--stamp <out>]\n"
-                    "       qcel-confine --write-stamp <manifest> <out>\n"
                     "       qcel-confine --verify-stamp <manifest> --facts <file> <stamp>\n"
                     "       qcel-confine --launch-check <manifest> --facts <file>\n");
     return 2;

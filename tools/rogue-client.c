@@ -269,6 +269,11 @@ int main(int argc, char **argv)
 {
     int rogue, victim;
     setvbuf(stdout, NULL, _IOLBF, 0);
+#ifdef QCEL_TEST_HOOKS
+    /* these open their own contexts; holding two more here would count against the per-process limit */
+    if (argc > 1 && !strcmp(argv[1], "escape")) return escape(argc > 2 ? atoi(argv[2]) : 20);
+    if (argc > 1 && !strcmp(argv[1], "stress")) return stress(argc > 2 ? atoi(argv[2]) : 50);
+#endif
     if (argc < 2 || qcel_open("/dev/qcel/0", &rogue) || qcel_open("/dev/qcel/0", &victim)) {
         fprintf(stderr, "usage: rogue-client refusals|dma [open]|escape [N]|stress [N]|fakefault\n");
         return 2;
@@ -276,8 +281,6 @@ int main(int argc, char **argv)
     if (!strcmp(argv[1], "refusals")) return refusals(rogue, victim);
 #ifdef QCEL_TEST_HOOKS
     if (!strcmp(argv[1], "dma")) return dma(rogue, victim, argc > 2 && !strcmp(argv[2], "open"));
-    if (!strcmp(argv[1], "escape")) return escape(argc > 2 ? atoi(argv[2]) : 20);
-    if (!strcmp(argv[1], "stress")) return stress(argc > 2 ? atoi(argv[2]) : 50);
     if (!strcmp(argv[1], "fakefault")) return fakefault();
 #endif
     fprintf(stderr, "rogue-client: unknown mode\n");

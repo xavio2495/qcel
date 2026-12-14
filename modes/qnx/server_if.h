@@ -12,6 +12,11 @@
    controller (its secpol type, or its uid when there is no policy). */
 
 int srv_open(const char *path);                    /* 0 or an errno value */
+/* The server may be restarted. Each call below that finds it gone makes one attempt to reconnect (never sleeping: the daemon's lock is held),
+   renews the thermal subscription, calls the hook, and runs the call again once. The hook re-applies what a restarted server has lost (its
+   configuration and profiles); it runs with the caller's locks already held. srv_check() is a cheap call the timer makes every tick. */
+void srv_set_reconnect_hook(void (*hook)(void));
+void srv_check(void);
 int srv_admit(void *ctx, const qcel_ctl_cfg *c, char *why, size_t cap);
 int srv_apply(void *ctx, const qcel_ctl_cfg *c);   /* returns when the server has applied it at a job boundary */
 int srv_shed(void *ctx, unsigned *n);

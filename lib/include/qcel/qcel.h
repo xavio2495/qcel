@@ -213,7 +213,10 @@ enum {
     QCEL_TEST_BUDGET_ONE = 100, /* the next job is dispatched with a device budget of 1 cycle */
     QCEL_TEST_BAD_DESC = 101, /* the next job is dispatched with a corrupted descriptor */
     QCEL_TEST_KILL_SELF = 102, /* kills the calling context as the confinement layer would */
-    QCEL_TEST_FAKE_FAULT = 103 /* the IOMMU fault path sees a fault at `arg` that no job caused */
+    QCEL_TEST_FAKE_FAULT = 103, /* the IOMMU fault path sees a fault at `arg` that no job caused */
+    QCEL_TEST_ATTR_UNLOCK_CHECK = 105, /* answers EIO if the framework's unlock of the attribute lock ever failed since the server started, else 0 */
+    QCEL_TEST_IMPORT_HOLD = 104 /* arg N: the next IMPORT of N bytes stops after it has reserved its share and before it maps anything; arg 0 lets it go; arg ~0 answers 0
+                                 when one is stopped and EAGAIN when not */
 };
 typedef struct {
     qcel_hdr hdr;

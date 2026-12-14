@@ -14,6 +14,6 @@ int qcel_resolve_facts(const qcel_manifest *m, qcel_pci_facts *f);
    SIGTERM/SIGINT and waits. Returns the child's exit status (128+signal if it was killed), or
    QCEL_LAUNCH_FAILED if the child could not be confined (it is killed first, never resumed). */
 #define QCEL_LAUNCH_FAILED 125
-int qcel_launch(const qcel_plan *p, char *const argv[]);
+int qcel_launch(const qcel_plan *p, const char *secpol_type, char *const argv[]);
 
 #endif

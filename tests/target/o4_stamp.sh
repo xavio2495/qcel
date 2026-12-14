@@ -59,6 +59,9 @@ done
 # a stamp from the other driver is refused
 cp $D/st_edu.good $D/st_srv.stamp; run_srv; r=$?
 check "the-other-drivers-stamp-refused" "[ $r -eq 125 ]"
+# the shipped launcher has no way to write a stamp: the option is not there, nothing is written, and it says so with its usage status
+/proc/boot/qcel-confine-prod --write-stamp /proc/boot/edu.manifest $D/prod.stamp >/dev/null 2>&1; r=$?
+check "the-shipped-launcher-cannot-write-a-stamp" "[ $r -eq 2 ] && [ ! -e $D/prod.stamp ]"
 rm -rf $D /tmp/st.out
 echo "STAMP result: $( [ $fails -eq 0 ] && echo PASS || echo FAIL ) ($fails failed)"
 [ $fails -eq 0 ]

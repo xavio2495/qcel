@@ -18,6 +18,12 @@
 #define QCEL_CTX_MAX_JOBS 32
 #define QCEL_CTX_MAX_BUFS 16
 #define QCEL_BUF_MAX_BYTES (4u << 20)
+/* One process may not take every slot of a shared table: its contexts, imported buffers and jobs are capped as a sum over its contexts, and
+   one subscription slot is kept back for the controller. */
+#define QCEL_PID_MAX_CTX 4
+#define QCEL_PID_MAX_BUFS 32
+#define QCEL_PID_MAX_JOBS 64
+#define QCEL_SUBS_RESERVED 1
 #define QCEL_PAGE 4096u
 #define QCEL_MAX_EXT 1100        /* extents per imported buffer */
 #define QCEL_SG_ENTRIES 512      /* scatter-gather entries per operand table */
@@ -40,7 +46,7 @@ struct qcel_ctxrec {
     uint8_t used, closing, has_event, killed, controller, ident_ok;
     char type_name[48];       /* the client's security type, "" when there is no policy */
     uint32_t type_id, uid;
-    uint32_t id;
+    qcel_ctx_id_t id;
     pid_t pid;                 /* client process, for the fault log */
     unsigned nbufs, njobs, running;
     struct sigevent ev;
@@ -100,7 +106,8 @@ struct qcel_server {
     struct qcel_jobrec jobs[QCEL_MAX_JOBS];
     qcel_queue queue;
     uint64_t next_job_id, imported_bytes, sg_busy;
-    uint32_t next_buf_id, next_ctx_id;
+    uint32_t next_buf_id;
+    qcel_ctx_id_t next_ctx_id;
     struct corral_dmabuf sg;    /* scatter-gather tables, one set per in-flight slot */
     /* accelerator modes */
     qcel_cfg cfg, pending_cfg;   /* in force; waiting for a job boundary */
@@ -131,7 +138,7 @@ struct qcel_server {
 
 /* jobs.c (QNX only). Calls take s->lock themselves unless noted. */
 int qcel_jobs_init(struct qcel_server *s);   /* starts the dispatcher thread */
-int qcel_ctx_open(struct qcel_server *s, int *slot);
+int qcel_ctx_open(struct qcel_server *s, pid_t pid, int *slot);
 void qcel_ctx_close(struct qcel_server *s, int slot);
 int qcel_buf_import(struct qcel_server *s, int slot, int client_pid, uint64_t handle, uint64_t size, uint32_t flags, uint32_t *buf_id);
 int qcel_buf_release(struct qcel_server *s, int slot, uint32_t buf_id);
@@ -140,6 +147,7 @@ int qcel_job_submit(struct qcel_server *s, int slot, int prio, const qcel_submit
 int qcel_job_wait(struct qcel_server *s, int slot, rcvid_t rcvid, uint64_t job_id, qcel_wait_t *out);
 int qcel_job_poll(struct qcel_server *s, int slot, uint64_t job_id, uint32_t *state);
 int qcel_job_cancel(struct qcel_server *s, int slot, uint64_t job_id);
+int qcel_job_unblock(struct qcel_server *s, int slot, rcvid_t rcvid);   /* takes the lock */
 int qcel_ctx_set_event(struct qcel_server *s, int slot, rcvid_t rcvid, const struct sigevent *ev);
 void qcel_complete_job(struct qcel_server *s, struct qcel_jobrec *j, const struct qcel_cqe *cqe, uint64_t now);
 /* Interrupt-thread entry: drains and completes jobs. */
@@ -202,7 +210,6 @@ void qcel_smmu_fake_fault(struct qcel_server *s, uint64_t addr);   /* lock held 
 /* jobs.c helpers for smmu.c */
 int qcel_ctx_kill_locked(struct qcel_server *s, int slot);
 void qcel_fail_all(struct qcel_server *s);
-void qcel_ctx_set_pid(struct qcel_server *s, int slot, pid_t pid);
 
 size_t qcel_simnpu_priv_size(void);
 void qcel_simnpu_state(struct qcel_dev *d, char *buf, size_t n);
