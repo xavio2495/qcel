@@ -50,7 +50,7 @@ static void b64(void)
     for (i = 0; i < sizeof good / sizeof good[0]; i++) {
         CHECK(qcel_sp_b64(good[i].s, strlen(good[i].s), out, sizeof out, &got) == 0 && got == good[i].n && !memcmp(out, good[i].want, got));
     }
-    for (i = 0; i < sizeof bad / sizeof bad[0]; i++) CHECK(qcel_sp_b64(bad[i], strlen(bad[i]), out, sizeof out, &got) == QCEL_SP_E_B64 || strlen(bad[i]) == 8);
+    for (i = 0; i < sizeof bad / sizeof bad[0]; i++) CHECK(qcel_sp_b64(bad[i], strlen(bad[i]), out, sizeof out, &got) == QCEL_SP_E_B64);
     CHECK(qcel_sp_b64("TWFu", 4, out, 2, &got) == QCEL_SP_E_B64);     /* too small an output */
     CHECK(qcel_sp_b64("TWFu", 4, NULL, 2, &got) == QCEL_SP_E_ARG);
 }

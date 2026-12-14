@@ -41,7 +41,7 @@ int main(int argc, char** argv)
     qcel_stats(fd, &after);
     const bool ok = identical == runs && s.nodes_claimed == 3 * runs && s.device_evals + s.host_evals == s.nodes_claimed && s.device_evals > 0 &&
                     after.jobs_done - before.jobs_done == s.device_evals;
-    std::printf("N2 ort: %s runs %u identical %u nodes_claimed %llu device_evals %llu host_evals %llu cpu_nodes_per_run 4 clipped_redone %llu device_elements %llu driver_jobs %llu\n",
+    std::printf("N2 ort: %s runs %u identical %u nodes_claimed %llu device_evals %llu host_evals %llu clipped_redone %llu device_elements %llu driver_jobs %llu\n",
                 ok ? "PASS" : "FAIL", runs, identical, (unsigned long long)s.nodes_claimed, (unsigned long long)s.device_evals, (unsigned long long)s.host_evals,
                 (unsigned long long)s.clipped_elements, (unsigned long long)s.device_elements, (unsigned long long)(after.jobs_done - before.jobs_done));
     return ok ? 0 : 1;
