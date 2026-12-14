@@ -20,6 +20,7 @@
 #include <openssl/pem.h>
 #include "../core/signed_profiles.h"
 #include "../modes/modefile.h"
+#include "../modes/profset.h"
 
 static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -85,16 +86,6 @@ static int sign_msg(EVP_PKEY *k, const uint8_t *msg, size_t n, uint8_t sig[64])
     size_t sl = 64;
     int ok = c && EVP_DigestSignInit(c, NULL, NULL, NULL, k) == 1 && EVP_DigestSign(c, sig, &sl, msg, n) == 1 && sl == 64;
     EVP_MD_CTX_free(c);
-    return ok;
-}
-
-static int verify_msg(const uint8_t pub[32], const uint8_t *msg, size_t n, const uint8_t sig[64])
-{
-    EVP_PKEY *k = EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, NULL, pub, 32);
-    EVP_MD_CTX *c = EVP_MD_CTX_new();
-    int ok = k && c && EVP_DigestVerifyInit(c, NULL, NULL, NULL, k) == 1 && EVP_DigestVerify(c, sig, 64, msg, n) == 1;
-    EVP_MD_CTX_free(c);
-    EVP_PKEY_free(k);
     return ok;
 }
 
@@ -181,7 +172,7 @@ int main(int argc, char **argv)
         if (len < 0) { fprintf(stderr, "qcel-sign: cannot read %s (or it is too big)\n", argv[3]); return 1; }
         if (qcel_sp_parse(buf, (size_t)len, &body, &blen, &version, sig) != QCEL_SP_OK) { fprintf(stderr, "qcel-sign: malformed signed file\n"); return 1; }
         mlen = qcel_sp_message(body, blen, version, msg, sizeof msg);
-        if (!mlen || !verify_msg(pub, msg, mlen, sig)) { fprintf(stderr, "qcel-sign: the signature does not hold\n"); return 1; }
+        if (!mlen || qcel_ed25519_verify(pub, msg, mlen, sig) != 0) { fprintf(stderr, "qcel-sign: the signature does not hold\n"); return 1; }
         printf("version %llu\n", (unsigned long long)version);
         return 0;
     }

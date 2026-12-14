@@ -31,12 +31,12 @@ build/qcel-tune: tools/qcel-tune.c core/tuner.c core/modes_core.c core/sched.c c
 HAVE_OPENSSL := $(shell pkg-config --exists 'openssl >= 3' 2>/dev/null && echo yes)
 ifeq ($(HAVE_OPENSSL),yes)
 SIGN_BIN = build/qcel-sign
-build/qcel-sign: tools/qcel-sign.c core/signed_profiles.c modes/modefile.c $(wildcard core/*.h modes/*.h)
+build/qcel-sign: tools/qcel-sign.c core/signed_profiles.c modes/modefile.c modes/crypto/verify.c $(wildcard core/*.h modes/*.h)
 	@mkdir -p build
-	$(CC) $(CFLAGS) -D_POSIX_C_SOURCE=200809L -o $@ tools/qcel-sign.c core/signed_profiles.c modes/modefile.c $(shell pkg-config --cflags --libs openssl)
-build/qcel-casefile: tools/qcel-casefile.c core/casefile.c core/modes_core.c core/sched.c core/validator.c core/cost.c core/signed_profiles.c modes/modefile.c $(wildcard core/*.h modes/*.h)
+	$(CC) $(CFLAGS) -D_POSIX_C_SOURCE=200809L -o $@ tools/qcel-sign.c core/signed_profiles.c modes/modefile.c modes/crypto/verify.c $(shell pkg-config --cflags --libs openssl)
+build/qcel-casefile: tools/qcel-casefile.c core/casefile.c core/modes_core.c core/sched.c core/validator.c core/cost.c core/signed_profiles.c modes/modefile.c modes/crypto/verify.c $(wildcard core/*.h modes/*.h)
 	@mkdir -p build
-	$(CC) $(CFLAGS) -D_POSIX_C_SOURCE=200809L -o $@ tools/qcel-casefile.c core/casefile.c core/modes_core.c core/sched.c core/validator.c core/cost.c core/signed_profiles.c modes/modefile.c $(shell pkg-config --cflags --libs openssl)
+	$(CC) $(CFLAGS) -D_POSIX_C_SOURCE=200809L -o $@ tools/qcel-casefile.c core/casefile.c core/modes_core.c core/sched.c core/validator.c core/cost.c core/signed_profiles.c modes/modefile.c modes/crypto/verify.c $(shell pkg-config --cflags --libs openssl)
 SIGN_BIN += build/qcel-casefile
 endif
 
