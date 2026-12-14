@@ -38,16 +38,6 @@ int qcel_bufs_add(qcel_bufs *t, uint32_t id, uint64_t ctx, uint64_t size)
     return QCEL_E_NOSPC;
 }
 
-int qcel_bufs_remove(qcel_bufs *t, uint32_t id, uint64_t ctx)
-{
-    int i;
-    if (!t) return QCEL_E_INVAL;
-    i = find_idx(t, id);
-    if (i < 0 || t->bufs[i].ctx != ctx) return QCEL_E_PERM;
-    t->bufs[i].used = 0;
-    return QCEL_OK;
-}
-
 static int mul64(uint64_t a, uint64_t b, uint64_t *r)
 {
     if (a && b > UINT64_MAX / a) return 1;

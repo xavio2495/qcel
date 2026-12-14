@@ -50,12 +50,3 @@ int qcel_response_time_b(const qcel_task *ts, unsigned n, unsigned i, uint64_t b
     }
     return QCEL_E_UNSCHED;
 }
-
-int qcel_response_time(const qcel_task *ts, unsigned n, unsigned i, uint64_t *r_out)
-{
-    uint64_t b = 0;
-    unsigned j;
-    if (!ts || !r_out || n > QCEL_RTA_MAX_TASKS || i >= n) return QCEL_E_INVAL;
-    for (j = 0; j < n; j++) if (ts[j].prio < ts[i].prio && ts[j].cost > b) b = ts[j].cost; /* B_i: longest lower-priority job */
-    return qcel_response_time_b(ts, n, i, b, r_out);
-}

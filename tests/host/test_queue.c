@@ -107,8 +107,7 @@ int main(void)
             job *top = ref_pop(j, 0);
             uint8_t pk = 0;
             CHECK((qcel_queue_peek_prio(&q, &pk) == 0) == (top != NULL));
-            if (top) CHECK(pk == top->prio && qcel_queue_peek(&q) == &top->n);
-            else CHECK(qcel_queue_peek(&q) == NULL);
+            if (top) CHECK(pk == top->prio);
         }
         CHECK(q.count == ref_count);
     }

@@ -54,10 +54,7 @@ int main(void)
     CHECK(qcel_validate_submit(&t, 10, NULL, &p, 1, &est) == QCEL_E_INVAL);
     CHECK(qcel_validate_submit(&t, 10, &s, NULL, 1, &est) == QCEL_E_INVAL);
     CHECK(qcel_validate_submit(&t, 10, &s, &p, 1, NULL) == QCEL_E_INVAL);
-    /* a released buffer is gone; only the owner can release it */
-    CHECK(qcel_bufs_remove(&t, 1, 11) == QCEL_E_PERM);
-    CHECK(qcel_bufs_remove(&t, 1, 10) == 0);
-    s.op = QCEL_OP_GEMM; CHECK(qcel_validate_submit(&t, 10, &s, &p, CAP, &est) == QCEL_E_PERM);
+    s.op = QCEL_OP_GEMM;
     /* device limits: 0 = unknown = unchecked */
     {
         qcel_cost_params q = p;

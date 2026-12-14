@@ -7,6 +7,16 @@
 static uint64_t rs = 12345;
 static uint64_t rnd(void) { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; return rs; }
 
+/* B is the longest lower-priority job. */
+static int response_time(const qcel_task *ts, unsigned n, unsigned i, uint64_t *r_out)
+{
+    uint64_t b = 0;
+    unsigned j;
+    if (!ts || !r_out || n > QCEL_RTA_MAX_TASKS || i >= n) return QCEL_E_INVAL;
+    for (j = 0; j < n; j++) if (ts[j].prio < ts[i].prio && ts[j].cost > b) b = ts[j].cost;
+    return qcel_response_time_b(ts, n, i, b, r_out);
+}
+
 /* Reference: smallest R in [base, deadline] with f(R) <= R, by linear scan. */
 static int brute(const qcel_task *ts, unsigned n, unsigned i, uint64_t *out)
 {
@@ -46,7 +56,7 @@ int main(void)
         }
         i = (unsigned)(rnd() % n);
         {
-            int rc = qcel_response_time(ts, n, i, &r), ok = brute(ts, n, i, &ref);
+            int rc = response_time(ts, n, i, &r), ok = brute(ts, n, i, &ref);
             CHECK(rc == (ok ? QCEL_OK : QCEL_E_UNSCHED));
             if (ok) { CHECK(r == ref); sched++; } else unsched++;
         }
@@ -55,16 +65,16 @@ int main(void)
 
     /* hostile inputs */
     ts[0].cost = 0; ts[0].period = 1; ts[0].deadline = 1; ts[0].prio = 0;
-    CHECK(qcel_response_time(ts, 1, 0, &r) == QCEL_E_INVAL);
+    CHECK(response_time(ts, 1, 0, &r) == QCEL_E_INVAL);
     ts[0].cost = 1; ts[1] = ts[0];
-    CHECK(qcel_response_time(ts, 2, 0, &r) == QCEL_E_UNSCHED); /* equal priority interferes */
-    CHECK(qcel_response_time(ts, 1, 1, &r) == QCEL_E_INVAL);
-    CHECK(qcel_response_time(NULL, 1, 0, &r) == QCEL_E_INVAL);
-    CHECK(qcel_response_time(ts, 1, 0, NULL) == QCEL_E_INVAL);
-    CHECK(qcel_response_time(ts, 1000, 0, &r) == QCEL_E_INVAL);
+    CHECK(response_time(ts, 2, 0, &r) == QCEL_E_UNSCHED); /* equal priority interferes */
+    CHECK(response_time(ts, 1, 1, &r) == QCEL_E_INVAL);
+    CHECK(response_time(NULL, 1, 0, &r) == QCEL_E_INVAL);
+    CHECK(response_time(ts, 1, 0, NULL) == QCEL_E_INVAL);
+    CHECK(response_time(ts, 1000, 0, &r) == QCEL_E_INVAL);
     ts[0].cost = UINT64_MAX; ts[0].deadline = UINT64_MAX; ts[0].prio = 5;
     ts[1].cost = UINT64_MAX; ts[1].prio = 1; ts[1].period = 1; ts[1].deadline = UINT64_MAX;
-    CHECK(qcel_response_time(ts, 2, 0, &r) == QCEL_E_UNSCHED); /* overflow */
+    CHECK(response_time(ts, 2, 0, &r) == QCEL_E_UNSCHED); /* overflow */
     printf("sched: ok (%u schedulable, %u not, all matched brute force)\n", sched, unsched);
     return 0;
 }

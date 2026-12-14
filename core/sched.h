@@ -23,16 +23,12 @@ typedef struct {
 extern uint64_t qcel_rta_iterations;
 
 /* Non-preemptive fixed-priority response time of task i:
-   R = C_i + B_i + sum over higher-priority j of ceil(R / T_j) * C_j,
-   with the sum over every other task of equal or higher priority (equal
-   priority is FIFO, so it counts) and B_i the largest cost among strictly
-   lower-priority tasks. QCEL_OK with *r_out
-   set when R <= deadline; QCEL_E_UNSCHED when it exceeds the deadline, the
-   arithmetic overflows or the iteration bound is hit; QCEL_E_INVAL for NULL,
-   i >= n, n > QCEL_RTA_MAX_TASKS, or zero cost or period. */
-int qcel_response_time(const qcel_task *ts, unsigned n, unsigned i, uint64_t *r_out);
-/* The same with the blocking term given by the caller (it need not come from the task set: a device with a
-   queue holds up to depth jobs of any priority ahead of a new one). */
+   R = C_i + B + sum over higher-priority j of ceil(R / T_j) * C_j,
+   with the sum over every other task of equal or higher priority (equal priority is FIFO, so it counts) and B the
+   blocking term the caller gives (for a device with a queue it is the time of up to depth jobs of any priority ahead
+   of a new one). QCEL_OK with *r_out set when R <= deadline; QCEL_E_UNSCHED when it exceeds the deadline, the
+   arithmetic overflows or the iteration bound is hit; QCEL_E_INVAL for NULL, i >= n, n > QCEL_RTA_MAX_TASKS, or
+   zero cost or period. */
 int qcel_response_time_b(const qcel_task *ts, unsigned n, unsigned i, uint64_t blocking, uint64_t *r_out);
 
 #endif
