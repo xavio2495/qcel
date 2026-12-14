@@ -88,7 +88,6 @@ int qcel_tune_sweep(const qcel_space *sp, int pref, qcel_eval_fn eval, void *ctx
             more = prefer(pref, &probe, &best) > 0;
             if (!more) continue;
             if (!found || prefer(pref, &probe, &alt) < 0) { alt = probe; found = 1; } /* the nearest more-preferred value */
-            if (found && prefer(pref, &probe, &alt) < 0) alt = probe;
         }
         if (used + 160 >= sizeof res->why) break;
         if (!found) {

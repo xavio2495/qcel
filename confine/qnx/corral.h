@@ -39,7 +39,6 @@ void corral_vlog(int severity, const char *fmt, __builtin_va_list ap);
 /* corral_pci.c. bdf: a fixed device, or PCI_BDF_NONE to take instance idx of vid:did. The device found must be vid:did.
    BAR0 must be memory-mapped and between 4 KiB and 16 MiB. want_vectors MSI vectors are enabled (the device must offer them). */
 int corral_pci_open(struct corral_hw *hw, pci_bdf_t bdf, uint16_t vid, uint16_t did, unsigned idx, unsigned want_vectors);
-void corral_pci_close(struct corral_hw *hw);
 
 /* corral_irq.c: one interrupt-service thread per vector, at the given priority */
 typedef void (*corral_irq_fn)(void *arg, int vector_index);
