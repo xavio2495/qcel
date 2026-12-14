@@ -15,6 +15,7 @@
 #include <sys/iofunc.h>
 #include <sys/mman.h>
 #include <sys/neutrino.h>
+#include "qnum.h"
 
 static int failures;
 
@@ -24,17 +25,9 @@ static void check(const char *name, int ok, const char *detail)
     if (!ok) failures++;
 }
 
-static int parse_u64(const char *s, uint64_t *v)
-{
-    char *end;
-    errno = 0;
-    *v = strtoull(s, &end, 0);
-    return errno == 0 && end != s && *end == 0;
-}
-
 int main(int argc, char **argv)
 {
-    uint64_t own, foreign, irq;
+    unsigned long long own, foreign, irq;
     void *p;
     int id, e;
     dispatch_t *dpp;
@@ -43,7 +36,7 @@ int main(int argc, char **argv)
     iofunc_attr_t attr;
 
     setvbuf(stdout, NULL, _IOLBF, 0);
-    if (argc != 4 || !parse_u64(argv[1], &own) || !parse_u64(argv[2], &foreign) || !parse_u64(argv[3], &irq) || irq > 0x7fffffff) {
+    if (argc != 4 || qnum(argv[1], 0, ~0ull, &own) || qnum(argv[2], 0, ~0ull, &foreign) || qnum(argv[3], 0, 0x7fffffff, &irq)) {
         printf("H5 setup: FAIL usage: h5_secpol_probe OWN_BAR FOREIGN_BAR FOREIGN_IRQ\n");
         return 2;
     }

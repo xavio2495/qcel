@@ -39,6 +39,8 @@ size_t qcel_sp_message(const char *body, size_t body_len, uint64_t version, uint
 
 /* Strict base64 (standard alphabet, canonical padding, no whitespace). On success *got is the byte count. */
 int qcel_sp_b64(const char *s, size_t n, uint8_t *out, size_t cap, size_t *got);
+/* A version: decimal digits, no leading zero (so above zero), within 64 bits. */
+int qcel_sp_parse_version(const char *s, size_t n, uint64_t *v);
 
 /* body + trailer, as a file. The body must be empty or end in a newline and contain no NUL. Returns the length, or 0 if it
    does not fit or the arguments are not valid. */
