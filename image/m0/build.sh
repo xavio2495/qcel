@@ -111,11 +111,11 @@ qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-stron
 echo "[perms=0755] qcel-tune=$vm/bin/qcel-tune" >> "$vm/local/snippets/ifs_files.custom.tests"
 # The signer and the case-file exporter (OpenSSL 3 from the SDP; the integrator signs on their host, the guest copies are for the end-to-end check)
 qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 \
-    -o "$vm/bin/qcel-sign" "$repo/tools/qcel-sign.c" "$repo/core/signed_profiles.c" "$repo/modes/modefile.c" -lcrypto
+    -o "$vm/bin/qcel-sign" "$repo/tools/qcel-sign.c" "$repo/core/signed_profiles.c" "$repo/modes/modefile.c" "$repo/modes/crypto/verify.c" -lcrypto
 echo "[perms=0755] qcel-sign=$vm/bin/qcel-sign" >> "$vm/local/snippets/ifs_files.custom.tests"
 qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 \
     -o "$vm/bin/qcel-casefile" "$repo/tools/qcel-casefile.c" "$repo/core/casefile.c" "$repo/core/modes_core.c" "$repo/core/sched.c" \
-    "$repo/core/validator.c" "$repo/core/cost.c" "$repo/core/signed_profiles.c" "$repo/modes/modefile.c" -lcrypto
+    "$repo/core/validator.c" "$repo/core/cost.c" "$repo/core/signed_profiles.c" "$repo/modes/modefile.c" "$repo/modes/crypto/verify.c" -lcrypto
 echo "[perms=0755] qcel-casefile=$vm/bin/qcel-casefile" >> "$vm/local/snippets/ifs_files.custom.tests"
 # The qcel-modes daemon and its on-target check script
 modes_src=("$repo/modes/qnx/daemon.c" "$repo/modes/qnx/knobs.c" "$repo/modes/qnx/server_if.c" "$repo/modes/ctl.c"
