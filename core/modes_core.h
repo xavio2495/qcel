@@ -54,16 +54,6 @@ extern uint64_t qcel_refsim_events;     /* events run by the last qcel_refsim ca
 /* Least common multiple of the contract periods, overflow-checked and capped: QCEL_E_2BIG if it exceeds cap_ns. */
 int qcel_hyperperiod_ns(const qcel_contract_def *c, unsigned n, uint64_t cap_ns, uint64_t *out);
 
-#define QCEL_MAX_STEPS 8
-
-/* Plan a -> b as single-knob steps in the safe order: shrink max_job_cycles; speed the clock; shrink queue depth
-   and batch window; slow the clock; grow max_job_cycles; grow queue depth and batch window. Every
-   intermediate configuration is checked with qcel_admit_check; the plan is refused at the first step that
-   would miss, with that step's reason. steps[0..*n_steps) are the configurations to apply in order (each
-   differs from the one before in exactly one knob; the last equals b). */
-int qcel_plan_transition(const qcel_env *env, const qcel_contract_def *c, unsigned n, const qcel_cfg *a, const qcel_cfg *b,
-                         qcel_cfg steps[QCEL_MAX_STEPS], unsigned *n_steps, qcel_admit_why *w);
-
 /* Reference simulator: runs the queue in model time with worst-case jobs over `horizon_ns`, against an adversarial
    background (the device is always kept full with best-effort jobs of max_job_cycles, and every contract job is held
    for the whole batch window). phase_ns[i] shifts contract i's first release (NULL = all at 0). Fills worst_ns[i]

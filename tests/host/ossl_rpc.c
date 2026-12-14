@@ -21,7 +21,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
+#include "check.h"
 
 static void usleep_(unsigned us) { struct timespec t = { us / 1000000, (long)(us % 1000000) * 1000 }; nanosleep(&t, NULL); }
 #define usleep usleep_

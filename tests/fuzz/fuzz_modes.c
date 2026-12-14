@@ -2,16 +2,16 @@
 #include "../../core/sched.h"
 #include <string.h>
 
-/* Input: env, two configs, then contracts. Whatever the bytes say, the check, the planner and the simulator
+/* Input: env, two configs, then contracts. Whatever the bytes say, the check and the simulator
    must answer, within their work bounds (the fuzzer's -timeout turns a slow input into a failure). */
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     qcel_env e;
-    qcel_cfg a, b, steps[QCEL_MAX_STEPS];
+    qcel_cfg a, b;
     qcel_contract_def c[QCEL_MAX_CONTRACTS];
     qcel_admit_why w;
     uint64_t h;
-    unsigned n, ns;
+    unsigned n;
     size_t need = sizeof e + 2 * sizeof a;
 
     if (size < need) return 0;
@@ -20,7 +20,6 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     if (n > QCEL_MAX_CONTRACTS) n = QCEL_MAX_CONTRACTS;
     memcpy(c, data + need, n * sizeof c[0]);
     (void)qcel_admit_check(&e, c, n, &a, &w);
-    (void)qcel_plan_transition(&e, c, n, &a, &b, steps, &ns, &w);
     /* the simulator's own bounds refuse oversized runs; the fuzzer feeds it runs that are cheap to complete so it
        can reach the interesting paths, and the regress-slow seeds exercise the refusals */
     if (n && qcel_hyperperiod_ns(c, n, 100000000ull, &h) == 0) {

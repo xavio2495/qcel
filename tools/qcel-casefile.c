@@ -17,6 +17,7 @@
 #include <openssl/evp.h>
 #include "../core/casefile.h"
 #include "../core/signed_profiles.h"
+#include "../modes/profset.h"
 
 static long slurp(const char *path, char *buf, size_t cap)
 {
@@ -27,16 +28,6 @@ static long slurp(const char *path, char *buf, size_t cap)
     if (ferror(f) || (n == cap && fgetc(f) != EOF)) { fclose(f); return -1; }
     fclose(f);
     return (long)n;
-}
-
-static int verify(const uint8_t pub[32], const uint8_t *msg, size_t n, const uint8_t sig[64])
-{
-    EVP_PKEY *k = EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, NULL, pub, 32);
-    EVP_MD_CTX *c = EVP_MD_CTX_new();
-    int ok = k && c && EVP_DigestVerifyInit(c, NULL, NULL, NULL, k) == 1 && EVP_DigestVerify(c, sig, 64, msg, n) == 1;
-    EVP_MD_CTX_free(c);
-    EVP_PKEY_free(k);
-    return ok;
 }
 
 static int same_profile(const qcel_md_profile *a, const qcel_md_profile *b) { return !strcmp(a->type, b->type) && !strcmp(a->mode, b->mode); }
@@ -95,7 +86,7 @@ int main(int argc, char **argv)
         /* refuse unverified input: nothing below runs unless the signature holds */
         if (qcel_sp_parse(signed_txt, (size_t)slen, &body, &blen, &version, sig) != QCEL_SP_OK) { fprintf(stderr, "qcel-casefile: the signed set is malformed: refused\n"); return 1; }
         msglen = qcel_sp_message(body, blen, version, msg, sizeof msg);
-        if (!msglen || !verify(pub, msg, msglen, sig)) { fprintf(stderr, "qcel-casefile: the signature does not verify: refused\n"); return 1; }
+        if (!msglen || qcel_ed25519_verify(pub, msg, msglen, sig) != 0) { fprintf(stderr, "qcel-casefile: the signature does not verify: refused\n"); return 1; }
 
         rc = qcel_modes_load(modes_txt, (size_t)mlen, &mfa, &err);
         if (rc != QCEL_MD_OK) { fprintf(stderr, "qcel-casefile: the mode file does not parse (line %u)\n", err); return 1; }

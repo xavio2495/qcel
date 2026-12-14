@@ -183,7 +183,6 @@ static int settle(qcel_ctl *c)
             logf_(c, QCEL_LOG_ERROR, "switch to %s (%s): applying step %s failed; rolling back", mf->mode[want].name, qcel_src_name(src), k ? "after the first" : "one");
             for (b = k; b > 0; b--)
                 if (c->ops.apply) (void)c->ops.apply(c->ops.ctx, b == 1 ? &c->cfg : &steps[b - 2]);
-            if (k == 0) return -EIO;
             return -EIO;
         }
     }

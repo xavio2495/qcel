@@ -70,10 +70,3 @@ int corral_pci_open(struct corral_hw *hw, pci_bdf_t bdf, uint16_t vid, uint16_t 
              PCI_BUS(hw->bdf), PCI_DEV(hw->bdf), PCI_FUNC(hw->bdf), hw->bar0_phys, hw->bar0_len, hw->nvec);
     return 0;
 }
-
-void corral_pci_close(struct corral_hw *hw)
-{
-    if (hw->bar0) munmap_device_memory((void *)hw->bar0, hw->bar0_len);
-    if (hw->hdl) pci_device_detach(hw->hdl);
-    memset(hw, 0, sizeof *hw);
-}

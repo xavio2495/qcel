@@ -42,10 +42,8 @@ struct qcel_dev_ops {
     int (*drain)(struct qcel_dev *, struct qcel_cqe *, int max); /* count, or negative */
     int (*reset)(struct qcel_dev *);
     int (*set_knob)(struct qcel_dev *, enum qcel_knob, uint32_t);
-    uint64_t (*estimate_cycles)(const struct qcel_dev *, const qcel_job *);
     uint64_t (*read_cycles)(struct qcel_dev *);  /* device cycle counter */
     int (*inject_fault)(struct qcel_dev *, unsigned kind, uint64_t arg); /* test hook; kinds as QCEL_TEST_HANG.. */
-    uint32_t (*cur_job)(struct qcel_dev *);   /* device-side id of the job it is executing, 0 if none; may be NULL */
     int (*faulted)(struct qcel_dev *);        /* non-zero while the device reports a DMA fault; may be NULL */
     int (*read_thermal)(struct qcel_dev *, unsigned *hot, unsigned *temp_mc); /* 0, or -ENOTSUP without a thermal model */
 };

@@ -41,7 +41,7 @@ int qcel_sp_b64(const char *s, size_t n, uint8_t *out, size_t cap, size_t *got)
     return QCEL_SP_OK;
 }
 
-static int parse_version(const char *s, size_t n, uint64_t *v)
+int qcel_sp_parse_version(const char *s, size_t n, uint64_t *v)
 {
     size_t i;
     uint64_t acc = 0;
@@ -86,7 +86,7 @@ int qcel_sp_parse(const char *buf, size_t len, const char **body, size_t *body_l
     if (l3 - l2 < 10 || memcmp(buf + l2, "#version ", 9) != 0) return QCEL_SP_E_TRAILER;
     if (len - l3 < 5 || memcmp(buf + l3, "#sig ", 5) != 0) return QCEL_SP_E_TRAILER;      /* a different third line, or extra lines */
     if (len - l3 != 5 + 88 + 1) return QCEL_SP_E_SIG;
-    if ((rc = parse_version(buf + l2 + 9, l3 - l2 - 10, &v)) != 0) return rc;
+    if ((rc = qcel_sp_parse_version(buf + l2 + 9, l3 - l2 - 10, &v)) != 0) return rc;
     if (qcel_sp_b64(buf + l3 + 5, 88, sig, QCEL_SP_SIG_LEN, &got) != 0 || got != QCEL_SP_SIG_LEN) return QCEL_SP_E_SIG;
     /* no trailer-looking line may sit inside the body: the first marker must be the one we found */
     for (i = 0; i + 12 <= l1; i++)

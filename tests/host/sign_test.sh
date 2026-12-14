@@ -15,7 +15,8 @@ grep -q '^#version 7$' "$d/s7" || fail "version missing from the trailer"
 # tampering: body, version, signature, trailing bytes, truncation, other key
 sed 's/accel.max_job_cycles = .*/accel.max_job_cycles = 1/' "$d/s7" > "$d/t1"; ! "$sign" verify "$d/pub.b64" "$d/t1" 2>/dev/null || fail "tampered body verified"
 sed 's/^#version 7$/#version 8/' "$d/s7" > "$d/t2"; ! "$sign" verify "$d/pub.b64" "$d/t2" 2>/dev/null || fail "changed version verified"
-sed 's/^#sig A/#sig B/;s/^#sig \(.\)/#sig A/' "$d/s7" > "$d/t3"; ! "$sign" verify "$d/pub.b64" "$d/t3" 2>/dev/null || fail "changed signature verified"
+c=$(sed -n 's/^#sig \(.\).*/\1/p' "$d/s7"); r=A; [ "$c" != A ] || r=B   # always a different first character
+sed "s/^#sig ./#sig $r/" "$d/s7" > "$d/t3"; ! "$sign" verify "$d/pub.b64" "$d/t3" 2>/dev/null || fail "changed signature verified"
 { cat "$d/s7"; echo extra; } > "$d/t4"; ! "$sign" verify "$d/pub.b64" "$d/t4" 2>/dev/null || fail "trailing bytes accepted"
 head -c 40 "$d/s7" > "$d/t5"; ! "$sign" verify "$d/pub.b64" "$d/t5" 2>/dev/null || fail "truncated file accepted"
 "$sign" genkey "$d/k2.pem"; "$sign" pub "$d/k2.pem" > "$d/pub2.b64"

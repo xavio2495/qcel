@@ -11,7 +11,7 @@ $B/qcel-sign genkey $T/k.pem && $B/qcel-sign pub $T/k.pem > $T/pub && \
   $B/qcel-sign sign $T/k.pem 3 $T/prof > $T/set
 ok "profile-set-signed" $?
 $B/qcel-server --manifest $B/m8_modes.manifest > /dev/null 2>&1 &
-sleep 2
+n=0; while [ ! -e /dev/qcel/0 ] && [ $n -lt 30 ]; do sleep 1; n=$((n+1)); done
 $B/m8_modes > /dev/null
 slog2info > $T/log 2>&1
 slay -f qcel-server

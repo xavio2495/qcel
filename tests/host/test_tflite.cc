@@ -6,7 +6,7 @@
 #include "../../lib/tflite/qcel_tflite.h"
 #include "../tflite_toy.hpp"
 
-#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); std::exit(1); } } while (0)
+#include "check.h"
 
 static int fail_next;
 static int emulated_gemm(void*, uint32_t m, uint32_t n, uint32_t k, const int8_t* in, const int8_t* wt, int8_t* out)

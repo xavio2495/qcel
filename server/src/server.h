@@ -192,7 +192,6 @@ int qcel_smmu_start(struct qcel_server *s);        /* map rings and tables, then
 int qcel_smmu_selftest(struct qcel_server *s);     /* proves confinement before clients are accepted */
 int qcel_smmu_map(struct qcel_server *s, uint64_t bus, uint64_t len, unsigned dir);
 int qcel_smmu_unmap(struct qcel_server *s, uint64_t bus, uint64_t len);
-void qcel_smmu_counts(struct qcel_server *s, uint64_t *maps, uint64_t *unmaps, uint64_t *faults);
 /* A job completed (lock held). dma_error: the device reported a DMA error for a job that really ran. Completions and
    IOMMU faults are paired (core/pairing.h): a context dies only when one of each match. ctx_id 0 is the server's probe. */
 void qcel_smmu_completion(struct qcel_server *s, uint64_t ctx_id, uint64_t job_id, int dma_error);

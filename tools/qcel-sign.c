@@ -20,6 +20,7 @@
 #include <openssl/pem.h>
 #include "../core/signed_profiles.h"
 #include "../modes/modefile.h"
+#include "../modes/profset.h"
 
 static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -65,36 +66,12 @@ static int pub_raw(EVP_PKEY *k, uint8_t out[32])
 }
 
 /* A version as written in the trailer: decimal digits, no leading zero, non-zero, fits 64 bits. */
-static int parse_version(const char *s, uint64_t *v)
-{
-    uint64_t acc = 0;
-    size_t i;
-    if (!s || !s[0] || s[0] == '0' || strlen(s) > 20) return -1;
-    for (i = 0; s[i]; i++) {
-        if (s[i] < '0' || s[i] > '9') return -1;
-        if (acc > (UINT64_MAX - (uint64_t)(s[i] - '0')) / 10) return -1;
-        acc = acc * 10 + (uint64_t)(s[i] - '0');
-    }
-    *v = acc;
-    return acc ? 0 : -1;
-}
-
 static int sign_msg(EVP_PKEY *k, const uint8_t *msg, size_t n, uint8_t sig[64])
 {
     EVP_MD_CTX *c = EVP_MD_CTX_new();
     size_t sl = 64;
     int ok = c && EVP_DigestSignInit(c, NULL, NULL, NULL, k) == 1 && EVP_DigestSign(c, sig, &sl, msg, n) == 1 && sl == 64;
     EVP_MD_CTX_free(c);
-    return ok;
-}
-
-static int verify_msg(const uint8_t pub[32], const uint8_t *msg, size_t n, const uint8_t sig[64])
-{
-    EVP_PKEY *k = EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, NULL, pub, 32);
-    EVP_MD_CTX *c = EVP_MD_CTX_new();
-    int ok = k && c && EVP_DigestVerifyInit(c, NULL, NULL, NULL, k) == 1 && EVP_DigestVerify(c, sig, 64, msg, n) == 1;
-    EVP_MD_CTX_free(c);
-    EVP_PKEY_free(k);
     return ok;
 }
 
@@ -136,7 +113,7 @@ int main(int argc, char **argv)
         unsigned line = 0;
         int rc;
         if (!k) { fprintf(stderr, "qcel-sign: cannot read an Ed25519 private key from %s\n", argv[2]); return 1; }
-        if (parse_version(argv[3], &version)) { fprintf(stderr, "qcel-sign: the version must be decimal digits, without a leading zero, and above zero\n"); return 1; }
+        if (!argv[3] || qcel_sp_parse_version(argv[3], strlen(argv[3]), &version)) { fprintf(stderr, "qcel-sign: the version must be decimal digits, without a leading zero, and above zero\n"); return 1; }
         len = slurp(argv[4], buf, QCEL_SP_MAX_FILE - 256);
         if (len < 0) { fprintf(stderr, "qcel-sign: cannot read %s (or it is too big)\n", argv[4]); return 1; }
         /* the body must be what the daemon will accept: profile tables only */
@@ -181,7 +158,7 @@ int main(int argc, char **argv)
         if (len < 0) { fprintf(stderr, "qcel-sign: cannot read %s (or it is too big)\n", argv[3]); return 1; }
         if (qcel_sp_parse(buf, (size_t)len, &body, &blen, &version, sig) != QCEL_SP_OK) { fprintf(stderr, "qcel-sign: malformed signed file\n"); return 1; }
         mlen = qcel_sp_message(body, blen, version, msg, sizeof msg);
-        if (!mlen || !verify_msg(pub, msg, mlen, sig)) { fprintf(stderr, "qcel-sign: the signature does not hold\n"); return 1; }
+        if (!mlen || qcel_ed25519_verify(pub, msg, mlen, sig) != 0) { fprintf(stderr, "qcel-sign: the signature does not hold\n"); return 1; }
         printf("version %llu\n", (unsigned long long)version);
         return 0;
     }
