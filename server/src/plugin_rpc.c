@@ -274,7 +274,6 @@ static int r_reset(struct qcel_dev *d)
 }
 
 static int r_knob(struct qcel_dev *d, enum qcel_knob k, uint32_t v) { (void)d; return k == QCEL_KNOB_CLK_DIV && v >= 1 && v <= 8 ? 0 : -EINVAL; }
-static uint64_t r_est(const struct qcel_dev *d, const qcel_job *j) { return qcel_estimate_cycles(&d->cost, j); }
 
 static uint64_t r_cycles(struct qcel_dev *d)
 {
@@ -288,7 +287,7 @@ static uint64_t r_cycles(struct qcel_dev *d)
 
 static int r_thermal(struct qcel_dev *d, unsigned *hot, unsigned *temp_mc) { (void)d; (void)hot; (void)temp_mc; return -ENOTSUP; }
 
-const struct qcel_dev_ops qcel_rpc_ops = { r_probe, r_init, r_submit, r_drain, r_reset, r_knob, r_est, r_cycles, NULL, NULL, NULL, r_thermal };
+const struct qcel_dev_ops qcel_rpc_ops = { r_probe, r_init, r_submit, r_drain, r_reset, r_knob, r_cycles, NULL, NULL, r_thermal };
 
 int qcel_rpc_dev_attach(struct qcel_dev *d, struct qcel_server *s, const char *ip, unsigned port, const uint8_t key[32])
 {

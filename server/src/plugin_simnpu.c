@@ -124,7 +124,6 @@ static int s_knob(struct qcel_dev *d, enum qcel_knob k, uint32_t v)
     return 0;
 }
 
-static uint64_t s_est(const struct qcel_dev *d, const qcel_job *j) { return qcel_estimate_cycles(&d->cost, j); }
 
 static uint64_t s_cycles(struct qcel_dev *d)
 {
@@ -148,7 +147,6 @@ static int s_inject(struct qcel_dev *d, unsigned kind, uint64_t arg)
 }
 
 /* CUR_JOB_ID is whatever the device says; the caller only uses it to look a job up in its own table. */
-static uint32_t s_cur_job(struct qcel_dev *d) { return rd(d, 0x058); }
 static int s_faulted(struct qcel_dev *d) { return (rd(d, R_STATUS) & 8u) != 0; }
 
 /* The thermal model is present only with the device's thermal switch; STATUS.HOT is its hysteresis output. */
@@ -161,7 +159,7 @@ static int s_thermal(struct qcel_dev *d, unsigned *hot, unsigned *temp_mc)
     return 0;
 }
 
-const struct qcel_dev_ops qcel_simnpu_ops = { s_probe, s_init_rings, s_submit, s_drain, s_reset, s_knob, s_est, s_cycles, s_inject, s_cur_job, s_faulted, s_thermal };
+const struct qcel_dev_ops qcel_simnpu_ops = { s_probe, s_init_rings, s_submit, s_drain, s_reset, s_knob, s_cycles, s_inject, s_faulted, s_thermal };
 
 size_t qcel_simnpu_priv_size(void) { return sizeof(struct snpu); }
 

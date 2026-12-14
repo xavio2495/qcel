@@ -33,9 +33,8 @@ struct qcel_smmu {
     int chid, coid;
     struct sigevent ev;
     pthread_t thr;
-    uint64_t maps, unmaps, faults;
+    uint64_t faults;
     qcel_pairing pair;                       /* faults waiting for the job that caused them, and DMA-error completions waiting for a fault */
-    uint64_t unattributed, ambiguous;
     struct rng rg[MAX_RNG];                  /* scratch for one job's ranges; guarded by s->lock */
     struct smmu_map_entry ent[MAX_RNG];
 };
@@ -46,7 +45,6 @@ static int sm_apply(struct qcel_server *s, unsigned flags, const struct smmu_map
 {
     if (n == 0) return 0;
     if (smmu_mapping_add(s->smmu->obj, flags, 0, n, e, 0) < 0) return errno ? errno : EIO;
-    if (flags == SMF_NONE) s->smmu->unmaps += n; else s->smmu->maps += n;
     return 0;
 }
 
@@ -70,13 +68,6 @@ int qcel_smmu_unmap(struct qcel_server *s, uint64_t bus, uint64_t len)
     hi &= ~PAGE_MASK;
     e.phys = lo; e.len = hi - lo;
     return sm_apply(s, SMF_NONE, &e, 1);
-}
-
-void qcel_smmu_counts(struct qcel_server *s, uint64_t *maps, uint64_t *unmaps, uint64_t *faults)
-{
-    *maps = s->smmu ? s->smmu->maps : 0;
-    *unmaps = s->smmu ? s->smmu->unmaps : 0;
-    *faults = s->smmu ? s->smmu->faults : 0;
 }
 
 /* ---- open-contexts: the whole buffer for its whole life ---- */
@@ -214,7 +205,7 @@ void qcel_hook_job_unmap(struct qcel_server *s, struct qcel_jobrec *j)
 
 /* A fault is blamed on a context only when it pairs with a DMA-error completion of one of that context's jobs (see
    core/pairing.h). The device's own idea of the running job is not used: by the time a fault is handled it may have
-   moved on to someone else's job. Anything unpaired or ambiguous is logged and counted, and kills nobody. */
+   moved on to someone else's job. Anything unpaired or ambiguous is logged, and kills nobody. */
 /* How long a fault waits for the job that caused it. 200 ms, like the 16-event window in core/pairing.h, is a judgment
    call, not a measurement: long enough for the completion interrupt to be handled, short enough that a stale fault
    cannot meet a later job's evidence.
@@ -265,12 +256,10 @@ static void act(struct qcel_server *s, const qcel_pair_verdict *v, unsigned n)
             qcel_log(SLOG2_INFO, "smmu: DMA fault addr %#llx flags %#x during the server's own probe", (unsigned long long)v[k].addr, v[k].flags);
             break;
         case QCEL_PAIR_UNATTRIBUTED:
-            s->smmu->unattributed++;
             qcel_log(SLOG2_ERROR, "smmu: unattributed DMA fault at %#llx: no job reported a DMA error for it, nobody killed",
                      (unsigned long long)v[k].addr);
             break;
         case QCEL_PAIR_AMBIGUOUS:
-            s->smmu->ambiguous++;
             qcel_log(SLOG2_ERROR, "smmu: ambiguous DMA fault at %#llx: more than one context reported a DMA error, nobody killed",
                      (unsigned long long)v[k].addr);
             break;

@@ -39,11 +39,10 @@ static int n_reset(struct qcel_dev *d)
 }
 
 static int n_knob(struct qcel_dev *d, enum qcel_knob k, uint32_t v) { (void)d; (void)k; (void)v; return -1; }
-static uint64_t n_est(const struct qcel_dev *d, const qcel_job *j) { return qcel_estimate_cycles(&d->cost, j); }
 
 static uint64_t n_cycles(struct qcel_dev *d) { struct null_priv *p = d->priv; return p->tail; }
 
-const struct qcel_dev_ops qcel_null_ops = { n_probe, n_init, n_submit, n_drain, n_reset, n_knob, n_est, n_cycles, NULL, NULL, NULL, NULL };
+const struct qcel_dev_ops qcel_null_ops = { n_probe, n_init, n_submit, n_drain, n_reset, n_knob, n_cycles, NULL, NULL, NULL };
 
 int qcel_null_dev_init(struct qcel_dev *d, uint32_t ring_size)
 {
