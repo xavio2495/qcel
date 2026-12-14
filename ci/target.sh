@@ -102,7 +102,7 @@ for c in "${checks[@]}"; do
     cmds+=("( $cmd ) >/dev/null 2>&1; echo \"TARGET $name: \$( [ \$? -eq 0 ] && echo XPASS || echo XFAIL )\"")
   else
     # Every check starts clean: no driver or daemon left over from an earlier check, /dev/qcel/0 free.
-  clean='slay -f qcel-server qcel-server-prod qcel-modes qcel-confine edu-drv >/dev/null 2>&1; n=0; while [ -e /dev/qcel/0 ] && [ $n -lt 10 ]; do sleep 1; n=$((n+1)); done;'
+  clean='slay -f qcel-server qcel-server-prod qcel-modes qcel-confine edu-drv >/dev/null 2>&1; n=0; while [ -e /dev/qcel/0 ] && [ $n -lt 10 ]; do sleep 1; n=$((n+1)); done'
   # A failing check shows its FAIL and result lines (wherever they are), then its last lines, so an intermittent failure leaves evidence.
   cmds+=("$clean; ( $cmd ) >/tmp/chk.out 2>&1; r=\$?; echo \"TARGET $name: \$( [ \$r -eq 0 ] && echo PASS || echo FAIL )\"; [ \$r -eq 0 ] || { grep -E 'FAIL|result' /tmp/chk.out; tail -15 /tmp/chk.out; }")
   fi
