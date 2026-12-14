@@ -98,46 +98,6 @@ int qcel_admit_check(const qcel_env *env, const qcel_contract_def *c, unsigned n
     return QCEL_OK;
 }
 
-/* One knob at a time, in the safe order. */
-enum { K_JOB_DOWN, K_CLK_FAST, K_DEPTH_DOWN, K_BATCH_DOWN, K_CLK_SLOW, K_JOB_UP, K_DEPTH_UP, K_BATCH_UP, K_N };
-
-int qcel_plan_transition(const qcel_env *env, const qcel_contract_def *c, unsigned n, const qcel_cfg *a, const qcel_cfg *b,
-                         qcel_cfg steps[QCEL_MAX_STEPS], unsigned *n_steps, qcel_admit_why *w)
-{
-    qcel_cfg cur;
-    int k, rc;
-    if (n_steps) *n_steps = 0;
-    if (!env_ok(env) || !a || !b || !steps || !n_steps) return QCEL_E_INVAL;
-    if (!cfg_ok(env, a) || !cfg_ok(env, b)) {
-        if (w) { memset(w, 0, sizeof *w); w->code = QCEL_WHY_RANGE; w->contract = -1; snprintf(w->text, sizeof w->text, "configuration out of range"); }
-        return QCEL_E_INVAL;
-    }
-    cur = *a;
-    /* the endpoint must be admissible on its own; the start is the configuration already running */
-    rc = qcel_admit_check(env, c, n, b, w);
-    if (rc) return rc;
-    for (k = 0; k < K_N; k++) {
-        qcel_cfg next = cur;
-        switch (k) {
-        case K_JOB_DOWN:   if (b->max_job_cycles < cur.max_job_cycles) next.max_job_cycles = b->max_job_cycles; break;
-        case K_CLK_FAST:   if (b->clk_div < cur.clk_div) next.clk_div = b->clk_div; break;
-        case K_DEPTH_DOWN: if (b->queue_depth < cur.queue_depth) next.queue_depth = b->queue_depth; break;
-        case K_BATCH_DOWN: if (b->batch_window_ns < cur.batch_window_ns) next.batch_window_ns = b->batch_window_ns; break;
-        case K_CLK_SLOW:   if (b->clk_div > cur.clk_div) next.clk_div = b->clk_div; break;
-        case K_JOB_UP:     if (b->max_job_cycles > cur.max_job_cycles) next.max_job_cycles = b->max_job_cycles; break;
-        case K_DEPTH_UP:   if (b->queue_depth > cur.queue_depth) next.queue_depth = b->queue_depth; break;
-        default:           if (b->batch_window_ns > cur.batch_window_ns) next.batch_window_ns = b->batch_window_ns; break;
-        }
-        if (!memcmp(&next, &cur, sizeof cur)) continue;
-        rc = qcel_admit_check(env, c, n, &next, w);
-        if (rc) return rc;
-        if (*n_steps >= QCEL_MAX_STEPS) return QCEL_E_2BIG;
-        steps[(*n_steps)++] = next;
-        cur = next;
-    }
-    return QCEL_OK;
-}
-
 /* ---- reference simulator ---- */
 
 uint64_t qcel_refsim_events;

@@ -1,5 +1,6 @@
 #include "../../core/modes_core.h"
 #include "../../core/validator.h"
+#include "../../modes/ctl.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -92,8 +93,7 @@ int main(void)
         qcel_contract_def c[QCEL_MAX_CONTRACTS];
         unsigned n = make_contracts(c, &e);
         qcel_cfg a = make_cfg(&e), b = make_cfg(&e);
-        qcel_cfg steps[QCEL_MAX_STEPS];
-        unsigned ns, k;
+        unsigned k;
         int rc = qcel_admit_check(&e, c, n, &b, &w);
 
         if (rc == QCEL_OK) {
@@ -105,24 +105,29 @@ int main(void)
             CHECK(rc == QCEL_E_UNSCHED && w.contract >= 0 && w.contract < (int)n && strstr(w.text, c[w.contract].name) != NULL);
         }
 
-        rc = qcel_plan_transition(&e, c, n, &a, &b, steps, &ns, &w);
-        if (rc == QCEL_OK) {
+        {
+            qcel_ctl_cfg ca, cb, cs[QCEL_CTL_MAX_STEPS];
+            unsigned nc, bad = 0;
             qcel_cfg prev = a;
-            plans++;
-            step_total += ns;
-            CHECK(ns <= QCEL_MAX_STEPS);
-            for (k = 0; k < ns; k++) {
-                unsigned diff = (steps[k].clk_div != prev.clk_div) + (steps[k].queue_depth != prev.queue_depth) +
-                                (steps[k].max_job_cycles != prev.max_job_cycles) + (steps[k].batch_window_ns != prev.batch_window_ns);
-                CHECK(diff == 1);                                      /* one knob per step */
-                CHECK(qcel_admit_check(&e, c, n, &steps[k], NULL) == QCEL_OK); /* every step is admitted ... */
-                CHECK(sim_clean(&e, c, n, &steps[k]));                 /* ... and the simulator agrees */
-                prev = steps[k];
+            ca.clk_div = a.clk_div; ca.queue_depth = a.queue_depth; ca.max_job_cycles = a.max_job_cycles; ca.batch_window = a.batch_window_ns;
+            cb.clk_div = b.clk_div; cb.queue_depth = b.queue_depth; cb.max_job_cycles = b.max_job_cycles; cb.batch_window = b.batch_window_ns;
+            nc = qcel_cfg_plan(&ca, &cb, cs);
+            CHECK(nc <= QCEL_CTL_MAX_STEPS);
+            for (k = 0; k < nc && !bad; k++) {
+                qcel_cfg st;
+                unsigned diff;
+                st.clk_div = cs[k].clk_div; st.queue_depth = cs[k].queue_depth;
+                st.max_job_cycles = cs[k].max_job_cycles; st.batch_window_ns = cs[k].batch_window;
+                diff = (st.clk_div != prev.clk_div) + (st.queue_depth != prev.queue_depth) +
+                       (st.max_job_cycles != prev.max_job_cycles) + (st.batch_window_ns != prev.batch_window_ns);
+                CHECK(diff == 1);                                          /* one knob per step */
+                rc = qcel_admit_check(&e, c, n, &st, &w);
+                if (rc == QCEL_OK) CHECK(sim_clean(&e, c, n, &st));        /* an admitted step: the simulator agrees */
+                else { bad = 1; CHECK(rc == QCEL_E_UNSCHED && w.contract >= 0 && strstr(w.text, c[w.contract].name) != NULL); }
+                prev = st;
             }
-            CHECK(ns == 0 ? memcmp(&a, &b, sizeof a) == 0 : memcmp(&steps[ns - 1], &b, sizeof b) == 0);
-        } else {
-            plan_refused++;
-            CHECK(rc == QCEL_E_UNSCHED && w.contract >= 0 && strstr(w.text, c[w.contract].name) != NULL);
+            if (!bad) { plans++; step_total += nc; CHECK(nc == 0 ? memcmp(&a, &b, sizeof a) == 0 : memcmp(&prev, &b, sizeof b) == 0); }
+            else plan_refused++;
         }
     }
     CHECK(sim_sees_miss > 500 && accepted > 500 && refused > 500 && plans > 300 && plan_refused > 300 && step_total > 300);
