@@ -1,5 +1,5 @@
 /*
- * qcel client ABI, version 1.1 (FROZEN).
+ * qcel client ABI, version 1.2 (FROZEN).
  *
  * Nothing in this file changes meaning from here on: structs only ever grow at the end (a new minor adds
  * fields after the old ones and the server answers older, shorter structs), commands are never renumbered
