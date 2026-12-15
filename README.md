@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="media/qcel-banner.svg" alt="qcel: an open-source accelerator driver for QNX 8" width="720">
+</p>
+
 <div align="center">
 
 # qcel
